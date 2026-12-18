@@ -1,0 +1,11 @@
+set pocoment
+# 简写模式：只写标志性语句，剩下的由编译器自动关联
+fn main() {
+    let x = 7
+    because x > 0 :: "x>0" so "positive" -> out .*
+    bec.*
+    so
+    why
+    out
+    .*
+}

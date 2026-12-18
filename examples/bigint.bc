@@ -1,0 +1,32 @@
+# Because v0.4 - 任意精度整数 + 所有上限由 set 决定
+set mode easy
+set opt 3
+set bigint auto
+set huge 123456789012345678901234567890
+# 上限同样写在代码区域，默认值本身已经非常高
+set maxstr 999999999
+set maxlist 99999999
+set maxhttp 999999999
+set maxtry 4096
+set imports 512
+set stmts 99999999
+set timeout 300
+
+fn main() {
+    "--- bigint ---" -> out
+    @huge -> out
+    let a = 123456789012345678901234567890
+    let b = 987654321098765432109876543210
+    (a + b) -> out
+    (a * b) -> out
+    (b / a) -> out
+    (2 ** 200) -> out
+    (9999999999 * 9999999999) -> out
+    big("99999999999999999999999999999999") -> out
+    str(a) + "!" -> out
+    fmt("a={}", a) -> out
+    hex(a) -> out
+    "--- limits ---" -> out
+    len(rep("x", 2000000)) -> out
+    len(range(0, 2000000)) -> out
+}

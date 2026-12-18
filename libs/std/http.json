@@ -1,0 +1,16 @@
+{
+  "name": "std/http",
+  "version": "1.0.0",
+  "description": "HTTP 状态码常量与响应快捷写法",
+  "because": ">=0.6.0",
+  "const": {
+    "HTTP_OK": 200,
+    "HTTP_CREATED": 201,
+    "HTTP_BAD_REQUEST": 400,
+    "HTTP_NOT_FOUND": 404,
+    "HTTP_ERROR": 500
+  },
+  "macro": {"json_ok($body)": "res_json(200, $body)", "text_ok($body)": "res_text(200, $body)"},
+  "provides": ["HTTP_OK", "HTTP_NOT_FOUND", "json_ok($body)"],
+  "code": []
+}

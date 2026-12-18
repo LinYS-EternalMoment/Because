@@ -1,0 +1,19 @@
+set mode easy
+set pocoment off
+
+# Because 的名字就是语法：原因词 -> 结果词，倒装、因果链、理由注解、自省
+fn main() {
+    let score = 85
+    because score >= 60 :: "score>=60" -> "pass" -> out
+    because score >= 60 so "pass arrow" -> out
+    since score > 0 therefore "positive" -> out
+    "postfix" -> out because score >= 60
+    so "chain" -> out
+    why
+    reason("manual") -> out
+    unless score > 100 -> "not huge" -> out
+    because score > 100
+        "huge" -> out
+    otherwise
+        "not huge either" -> out
+}

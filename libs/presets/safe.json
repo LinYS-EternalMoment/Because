@@ -1,0 +1,8 @@
+{
+  "mode": "easy",
+  "opt": 2,
+  "check": true,
+  "bigint": "on",
+  "debug": false,
+  "author": "because-official"
+}

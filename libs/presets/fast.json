@@ -1,0 +1,8 @@
+{
+  "mode": "core",
+  "opt": 3,
+  "cache": true,
+  "check": false,
+  "bigint": "auto",
+  "author": "because-official"
+}

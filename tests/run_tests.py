@@ -61,6 +61,16 @@ EXPECT = {
     "bench": ["fib(38) = 39088169"],
     "features": ["point 3,4", "mk(5).y = 10", "one", "many", "until 1",
                  "repeat 2", "unless works", "ABC", "ababab", "a-b-c", "10"],
+    "more_syntax": ["b=10, o=15, big=1000000", "OK=200, triple=12, shout=HI!",
+                    "2 + 3 = 5", "0-2-4", "caught boom", "pass works",
+                    "0:a", "HI", "bcd", "a,b,c", "21", "6"],
+    "because": ["pass", "pass arrow", "positive", "postfix", "chain",
+                "score>=60", "manual", "not huge", "not huge either"],
+    "pocoment": ["positive", "x>0"],
+    "bigint": ["--- bigint ---", "1111111110111111111011111111100",
+               "1606938044258990275541962092341162602522202993782792835301376",
+               "0x18ee90ff6c373e0ee4e3f0ad2", "a=123456789012345678901234567890",
+               "--- limits ---", "2000000"],
 }
 with tempfile.TemporaryDirectory(prefix="bc_test_") as tmp:
     for name, want in EXPECT.items():
@@ -161,6 +171,103 @@ fn main() {
     n -> out
 }
 ''',
+        "literals": '''set mode easy
+fn main() {
+    0b1010 -> out
+    0o17 -> out
+    1_000_000 -> out
+    'A' -> out
+    "\\x42" -> out
+    `raw\\n` -> out
+    let n = 7
+    f"n={n}" -> out
+}
+''',
+        "expressions": '''set mode easy
+fn main() {
+    (1 > 0 ? "y" : "n") -> out
+    (0 ?? 9) -> out
+    ("bc" in "abcd") -> out
+    (3 in [1, 2, 3]) -> out
+    let x = 6
+    x &= 3
+    x |= 8
+    x <<= 1
+    x >>= 1
+    x -> out
+    "abcdef"[1:4] -> out
+    "abcdef"[:2] -> out
+    ("a" < "b") -> out
+}
+''',
+        "containers": '''set mode easy
+fn main() {
+    let xs = [str(i) for i in 0..4 because i % 2 is 0]
+    join(xs, "+") -> out
+    let m = {"k": 5}
+    iget(m, "k") -> out
+    has(m, "k") -> out
+    put(m, "k", 9).iget("k") -> out
+    [1, 2, 3].len() -> out
+    " Hi ".trim().lower() -> out
+    let s = 0
+    each q in 0..=3 { s += q }
+    s -> out
+}
+''',
+        "declarations": '''set mode easy
+enum Code { OK = 200, BAD = 500 }
+type Num = i64
+global counter = 1
+fn main() {
+    Code.OK -> out
+    BAD -> out
+    let n: Num = 8
+    n -> out
+    counter += 1
+    counter -> out
+    because false { pass } else { "pass" -> out }
+    let d = 0
+    do { d += 1 } until d >= 2
+    d -> out
+    try { throw("oops") } catch e { f"caught:{e}" -> out }
+}
+''',
+        "lambdas": '''set mode easy
+fn main() {
+    let dbl = fn(v) -> v * 2
+    dbl(6) -> out
+    let inc = fn(v) { v + 1 -> ret }
+    inc(9) -> out
+    (fn(v) -> v + 3)(4) -> out
+}
+''',
+        "module": '''set mode easy
+use "lib_helpers.bc"
+fn main() {
+    triple(5) -> out
+    shout("go") -> out
+}
+''',
+        "more_builtins": '''set mode easy
+fn main() {
+    chr(65) -> out
+    ord("B") -> out
+    hex(16) -> out
+    bin(4) -> out
+    rev("abc") -> out
+    count("aaa", "a") -> out
+    lpad("1", 3, "0") -> out
+    rpad("1", 3, "0") -> out
+    fmt("{}-{}", 1, 2) -> out
+    sum(range(1, 4)) -> out
+    join(sort(["c", "a", "b"]), "") -> out
+    first([9, 8]) -> out
+    last([9, 8]) -> out
+    at(["p", "q"], 1) -> out
+    join(keys({"a": 1, "b": 2}), ",") -> out
+}
+''',
         "new_builtins": '''set mode easy
 fn main() {
     upper("xy") -> out
@@ -183,6 +290,48 @@ fn main() {
     rand() > 0 -> out
 }
 ''',
+        "bigint_auto": '''set mode easy
+fn main() {
+    123456789012345678901234567890 -> out
+    (2 ** 100) -> out
+    (9999999999 * 9999999999) -> out
+    fmt("b={}", big("42") + 8) -> out
+    (123456789012345678901234567890 > 1) -> out
+    str(123456789012345678901234567890) + "!" -> out
+}
+''',
+        "bigint_on": '''set bigint on
+set maxstr 99999999
+fn main() {
+    let x = 1
+    each i in 0..80 { x = x * 2 }
+    x -> out
+    (x > 1000000000000000000000) -> out
+    len(rep("z", 1500000)) -> out
+}
+''',
+        "bigint_limits": '''set maxstr 5000000
+set maxlist 5000000
+set maxhttp 50000000
+set maxtry 2048
+set imports 128
+set stmts 5000000
+set timeout 600
+set complete 300
+set maxpath 1000000
+set maxarena 999999999999
+fn main() {
+    len(rep("q", 1500000)) -> out
+    len(range(0, 1500000)) -> out
+    "ok" -> out
+}
+''',
+        "bigint_off": '''set bigint off
+fn main() {
+    "bigint-off" -> out
+    123456789012345678901234567890 -> out
+}
+''',
     }
     EXPECT2 = {
         "set_forms": ["tester", "ok"],
@@ -198,6 +347,20 @@ fn main() {
         "loop_aliases": ["j0", "j1", "ok", "2"],
         "new_builtins": ["XY", "xy", "q", "zz", "a/a", "2", "true", "1+2+3",
                          "4", "3", "4", "9", "10", "4"],
+        "literals": ["10", "15", "1000000", "65", "B", "raw\\n", "n=7"],
+        "expressions": ["y", "9", "true", "10", "bcd", "ab"],
+        "containers": ["0+2", "5", "9", "3", "hi", "6"],
+        "declarations": ["200", "500", "8", "2", "pass", "caught:oops"],
+        "lambdas": ["12", "10", "7"],
+        "module": ["15", "GO!"],
+        "more_builtins": ["A", "66", "0x10", "0b100", "cba", "3", "001",
+                          "100", "1-2", "6", "abc", "9", "8", "q", "a,b"],
+        "bigint_auto": ["123456789012345678901234567890",
+                        "1267650600228229401496703205376", "99999999980000000001",
+                        "b=50", "true", "123456789012345678901234567890!"],
+        "bigint_on": ["1208925819614629174706176", "true", "1500000"],
+        "bigint_limits": ["1500000", "1500000", "ok"],
+        "bigint_off": ["bigint-off", "123456789012345678901234567890"],
     }
     for name, code in cases.items():
         src = os.path.join(tmp, name + ".bc")

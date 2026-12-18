@@ -1,0 +1,18 @@
+{
+  "name": "std/base",
+  "version": "1.0.0",
+  "description": "基础小函数、别名与常量",
+  "because": ">=0.6.0",
+  "deps": [],
+  "set": {"threads": 1},
+  "alias": {"add": "+", "println": "out", "display": "out"},
+  "const": {"BC_TRUE": 1, "BC_FALSE": 0, "MAX_RETRY": 3},
+  "provides": ["inc", "dec", "even", "odd", "twice"],
+  "code": [
+    "fn inc(x) -> x + 1",
+    "fn dec(x) -> x - 1",
+    "fn twice(x) -> x * 2",
+    "fn even(n) -> n % 2 == 0",
+    "fn odd(n) -> n % 2 == 1"
+  ]
+}

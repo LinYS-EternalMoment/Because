@@ -1,0 +1,16 @@
+{
+  "name": "official",
+  "version": "0.6.0",
+  "description": "Because 官方库索引。用 in::-> \"<name>\" 导入。",
+  "libraries": [
+    {"name": "std/base", "version": "1.0.0", "description": "基础小函数、别名与常量（inc/dec/even/odd/twice）"},
+    {"name": "std/math", "version": "1.0.0", "description": "平方、立方、gcd、阶乘、求和、素数判定与数学宏"},
+    {"name": "std/strings", "version": "1.0.0", "description": "字符串拼装、横幅、居中与重复工具"},
+    {"name": "std/collections", "version": "1.0.0", "description": "列表/映射的源码级宏与别名"},
+    {"name": "std/zh", "version": "1.0.0", "description": "中文关键字别名集（函数/如果/否则/输出…）"},
+    {"name": "std/http", "version": "1.0.0", "description": "HTTP 状态码常量与响应快捷宏"},
+    {"name": "presets/fast", "version": "1.0.0", "description": "纯 set 配置预设：性能优先（core + O3 + 关闭边界检查）"},
+    {"name": "presets/safe", "version": "1.0.0", "description": "纯 set 配置预设：安全优先（检查 + 高精度整数）"},
+    {"name": "third/template", "version": "1.0.0", "description": "第三方库模板：复制到自己的服务器即可用 https:// 导入"}
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "std/strings",
+  "version": "1.0.0",
+  "description": "字符串工具函数与宏",
+  "because": ">=0.6.0",
+  "macro": {"shout($s)": "upper($s) + \"!\""},
+  "provides": ["greet", "banner", "indent_text", "shout($s)"],
+  "code": [
+    "fn greet(name: str) -> \"hello, \" + name",
+    "fn banner(s: str) -> \"=== \" + s + \" ===\"",
+    "fn indent_text(s: str) -> \"  \" + s"
+  ]
+}

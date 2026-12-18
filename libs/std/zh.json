@@ -1,0 +1,22 @@
+{
+  "name": "std/zh",
+  "version": "1.0.0",
+  "description": "中文关键字别名：导入后可以直接用中文写 Because",
+  "because": ">=0.6.0",
+  "alias": {
+    "函数": "fn",
+    "如果": "because",
+    "否则": "else",
+    "输出": "out",
+    "返回": "ret",
+    "循环": "loop",
+    "变量": "let",
+    "常量": "const",
+    "打印": "out",
+    "重复": "repeat",
+    "遍历": "each",
+    "直到": "until"
+  },
+  "provides": ["函数", "如果", "输出", "变量"],
+  "code": []
+}

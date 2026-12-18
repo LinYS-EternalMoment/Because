@@ -98,6 +98,31 @@ def main():
     print("接受补全后:", repr(val))
     assert val.endswith("out")
 
+    # --- pocoment association: Tab expands a signature line in place ---
+    d.js("""(() => { const t=document.getElementById('code');
+        t.value='set pocoment\\nfn main() {\\n  let x = 7\\n  because x > 0 so "positive" -> out\\n  bec.*\\n}\\n';
+        t.focus();
+        const p = t.value.indexOf('bec.*') + 5;
+        t.setSelectionRange(p, p);
+        t.dispatchEvent(new Event('input'));
+        t.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true})); })()""")
+    time.sleep(1.3)
+    assoc = d.js("""({
+        open: !document.getElementById('complete').hidden,
+        items: [...document.querySelectorAll('.citem .clabel')].map(e=>e.textContent),
+        assoc: document.querySelectorAll('.ckind.assoc').length
+    })""")
+    print("pocoment 关联补全:", assoc)
+    assert assoc["open"] and assoc["assoc"] >= 1
+    assert any(i.startswith("because x > 0") for i in assoc["items"])
+    d.js("""document.getElementById('code').dispatchEvent(
+        new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))""")
+    time.sleep(0.4)
+    val = d.js("document.getElementById('code').value")
+    print("接受关联后:", repr(val))
+    assert "bec.*" not in val and 'because x > 0 -> "positive" -> out' in val
+    assert val.splitlines()[4].strip().startswith("because x > 0")
+
     # --- theme toggle ---
     d.js("document.getElementById('btn-theme').click()")
     theme = d.js("document.documentElement.dataset.theme")

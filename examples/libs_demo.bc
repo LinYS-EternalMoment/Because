@@ -1,0 +1,26 @@
+# libs_demo.bc — v0.6 JSON 库系统演示（in::->）
+# 官方库、纯 set 预设、源码级宏一次跑通；编译成原生机器码。
+set mode easy
+
+in::-> "std/math"          # 平方、立方、gcd、阶乘、求和、素数判定
+in::-> "std/strings"       # greet / banner / shout 宏
+in::-> "presets/fast"      # 纯 set 配置预设：core + O3
+
+fn main() {
+    "--- 数学库 ---" -> out
+    sq(9) -> out
+    cube(3) -> out
+    gcd(48, 18) -> out
+    fact(10) -> out
+    sum_to(100) -> out
+    isprime(97) -> out
+
+    "--- 字符串库 ---" -> out
+    greet("because") -> out
+    banner("lib") -> out
+    shout("hi") -> out
+
+    "--- 导入的配置 ---" -> out
+    @opt -> out              # presets/fast 带来的 opt=3
+    @author -> out           # 纯 JSON 的键也是编译期常量
+}

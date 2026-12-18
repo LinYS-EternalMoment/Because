@@ -6,6 +6,9 @@ build/*.c
 .cache/
 .diag-preview.png
 .editor-preview.png
+.gui-*.png
+.design-*.png
+.design-*.miora
 tests/tmp/
 *.o
 __pycache__/

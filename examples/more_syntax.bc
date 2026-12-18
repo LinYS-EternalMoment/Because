@@ -1,0 +1,140 @@
+# v0.3 写法全家桶：字面量 / 表达式 / 容器 / 声明 / 控制流 / 函数值
+set mode easy
+set opt 2
+use "lib_helpers.bc"
+
+enum Code { OK = 200, FAIL = 404 }
+type Count = i64
+global hits = 0
+
+fn sign(n) -> n > 0 ? "pos" : "neg"
+
+fn main() {
+    # ---- 数字字面量：二进制 / 八进制 / 分隔符 ----
+    let bval = 0b1010
+    let oval = 0o17
+    let big = 1_000_000
+    f"b={bval}, o={oval}, big={big}" -> out
+
+    # ---- 字符 / 转义 / 原始串 / 插值 ----
+    'A' -> out
+    "\x42\u0043" -> out
+    `raw\nstring` -> out
+    f"OK={Code.OK}, triple={triple(4)}, shout={shout("hi")}" -> out
+
+    # ---- 字符串与格式化 ----
+    chr(68) -> out
+    ord("E") -> out
+    hex(255) -> out
+    bin(5) -> out
+    rev("abc") -> out
+    count("banana", "an") -> out
+    lpad("7", 3, "0") -> out
+    rpad("7", 3, "-") -> out
+    fmt("{} + {} = {}", 2, 3, 5) -> out
+
+    # ---- 表达式：三元 / 空合并 / 成员判断 / 位运算赋值 ----
+    (1 > 0 ? "yes" : "no") -> out
+    (0 ?? 42) -> out
+    ("x" ?? "y") -> out
+    ("ell" in "hello") -> out
+    (2 in [1, 2, 3]) -> out
+    let x = 8
+    x &= 3
+    x |= 4
+    x ^= 1
+    x <<= 1
+    x >>= 1
+    x -> out
+
+    # ---- 索引 / 切片 / 字符串比较 ----
+    "abcdef"[2] -> out
+    "abcdef"[1:4] -> out
+    "abcdef"[:3] -> out
+    "abcdef"[3:] -> out
+    ("abc" < "abd") -> out
+
+    # ---- 列表 / 推导式 / 映射 ----
+    let xs = [1, 2, 3, 4, 5]
+    xs[1] -> out
+    xs[1:4] -> out
+    len(xs) -> out
+    sum(xs) -> out
+    first(xs) -> out
+    sort(["b", "a", "c"]) -> out
+    let evens = [str(i * 2) for i in 0..4]
+    join(evens, ",") -> out
+    let filtered = [str(i) for i in 0..6 because i % 2 is 0]
+    join(filtered, "-") -> out
+
+    let m = {"a": 1, "b": 2}
+    get(m, "a") -> out
+    iget(m, "b") -> out
+    has(m, "a") -> out
+    ("a" in m) -> out
+    let m2 = put(m, "c", 3)
+    iget(m2, "c") -> out
+    join(keys(m2), ",") -> out
+
+    # ---- 函数值（编译成独立 C 函数，无闭包开销）----
+    let f = fn(v) -> v * 3
+    f(7) -> out
+    let g = fn(v) { let t = v + 1; t * 2 -> ret }
+    g(4) -> out
+
+    # ---- 带索引迭代 / 字符串迭代 ----
+    each i, v in ["a", "b"] {
+        f"{i}:{v}" -> out
+    }
+    each ch in "xyz" {
+        ch -> out
+    }
+
+    # ---- 后测试循环 / 异常 / 空语句 ----
+    let d = 0
+    do {
+        d += 1
+    } until d >= 3
+    d -> out
+
+    try {
+        throw("boom")
+    } catch e {
+        f"caught {e}" -> out
+    }
+    try {
+        "no error" -> out
+    } catch {
+        "should not" -> out
+    }
+
+    because false {
+        pass
+    } else {
+        "pass works" -> out
+    }
+
+    # ---- 枚举 / 类型别名 / 全局变量 / 经典别名 ----
+    Code.OK -> out
+    FAIL -> out
+    let c: Count = 7
+    c -> out
+    hits += 1
+    hits -> out
+    sign(-2) -> out
+
+    let w = 0
+    while w < 2 { w += 1 }
+    for j in 0..2 {
+        "j" -> out
+    }
+    w -> out
+
+    # ---- 方法式调用 / 闭区间 ----
+    "  hI  ".trim().upper() -> out
+    [1, 2, 3].len() -> out
+    f(7).str() -> out
+    let rr = 0
+    each q in 0..=3 { rr += q }
+    rr -> out
+}

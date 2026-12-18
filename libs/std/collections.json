@@ -1,0 +1,14 @@
+{
+  "name": "std/collections",
+  "version": "1.0.0",
+  "description": "列表/映射的源码级宏（零运行时开销）",
+  "because": ">=0.6.0",
+  "alias": {"append": "push", "size": "len"},
+  "macro": {
+    "last($xs)": "$xs[len($xs) - 1]",
+    "first($xs)": "$xs[0]",
+    "has($k, $m)": "($k in $m)"
+  },
+  "provides": ["last($xs)", "first($xs)", "has($k, $m)"],
+  "code": []
+}

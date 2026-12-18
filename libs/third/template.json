@@ -1,0 +1,13 @@
+{
+  "name": "third/template",
+  "version": "1.0.0",
+  "description": "第三方库模板：把这个文件放到任意 HTTP 服务器，用 in::-> \"https://host/template.json\" 导入",
+  "because": ">=0.6.0",
+  "url": "https://example.com/because-libs/template.json",
+  "license": "MIT",
+  "deps": [],
+  "set": {"third_party": "template"},
+  "const": {"THIRD_VERSION": "1.0.0"},
+  "provides": ["third_hello"],
+  "code": ["fn third_hello() -> \"hello from a third-party library\""]
+}
