@@ -1,0 +1,16 @@
+# easy 模式：追求开发效率，类型全推导，HTTP 后端几行搞定
+set mode easy
+set opt 3
+set port 8080
+set author "yaoyao"
+set threads 4
+
+fn handle(req)
+    because req_path(req) is "/"
+        res_json(200, "{\"ok\":true,\"lang\":\"Because\"}") -> ret
+    else
+        res_text(404, "not found: " + req_path(req)) -> ret
+
+fn main()
+    "server by " + @author + " on port " + @port -> out
+    serve(@port, handle)

@@ -1,0 +1,24 @@
+# 语法松动：五种 set 写法、关键字别名、三种块风格混用
+set("mode", "easy")
+set opt: 3
+set syntax = loose
+set author "yaoyao"
+set alias fn 函数
+set alias because 因为
+set alias out 打印
+sit threads 2          # sit 是 set 的等价别名
+
+函数 greet(name: str) {
+    "你好, " + name -> 打印
+}
+
+函数 main():
+    因为 2 is 2
+        greet("Because")
+    otherwise
+        "impossible" -> 打印
+    each i in 0..3 do
+        "i=" + str(i) -> 打印
+    end
+    @author -> 打印
+    @threads -> 打印

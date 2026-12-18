@@ -1,0 +1,15 @@
+# 性能基准：递归 fib(38)，全部走原生机器码
+set mode core
+set opt 3
+
+fn fib(n: i64): i64 {
+    because n < 2 -> ret n
+    fib(n - 1) + fib(n - 2) -> ret
+}
+
+fn main() {
+    let t: i64 = now()
+    fib(38) -> r
+    "fib(38) = " + str(r) -> out
+    "elapsed(ms) = " + str(now() - t) -> out
+}

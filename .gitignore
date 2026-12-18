@@ -1,0 +1,11 @@
+# 中间产物（runtime/because.c 是源码，必须保留；because.exe / build/*.exe 是交付物）
+examples/*.c
+examples/*.exe
+build/*.c
+.build/
+.cache/
+.diag-preview.png
+.editor-preview.png
+tests/tmp/
+*.o
+__pycache__/

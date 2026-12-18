@@ -1,0 +1,19 @@
+# core 模式：显式类型、花括号块、薄胶水
+set mode core
+set opt 3
+set alloc arena
+set block brace
+
+fn fib(n: i64): i64 {
+    because n < 2 -> ret n
+    fib(n - 1) + fib(n - 2) -> ret
+}
+
+fn main() {
+    let start: i64 = now()
+    each i in 0..8 {
+        fib(i * 4) -> r
+        "fib(" + str(i * 4) + ") = " + str(r) -> out
+    }
+    "elapsed(ms) = " + str(now() - start) -> out
+}

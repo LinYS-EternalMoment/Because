@@ -1,0 +1,58 @@
+set mode easy
+set opt 3
+
+# 记录类型：直接映射成 C struct，零运行时开销
+type Point { x: i64, y: i64 }
+
+fn mk(a: i64): Point -> Point(a, a * 2)
+
+# 模式匹配：编译成 if/else 链，_ 是兜底分支
+fn label(n) {
+    match n {
+        1 -> "one" -> out
+        2 -> "two" -> out
+        _ -> "many" -> out
+    }
+}
+
+fn main() {
+    let p = Point(3, 4)
+    "point " + str(p.x) + "," + str(p.y) -> out
+    "mk(5).y = " + str(mk(5).y) -> out
+
+    label(1)
+    label(2)
+    label(9)
+
+    let i = 0
+    until i >= 2 {
+        "until " + str(i) -> out
+        i += 1
+    }
+
+    repeat 3 as k {
+        "repeat " + str(k) -> out
+    }
+
+    unless 1 == 2 {
+        "unless works" -> out
+    }
+
+    upper("abc") -> out
+    trim("  hi  ") -> out
+    rep("ab", 3) -> out
+    replace("a.b.c", ".", "-") -> out
+    find("hello", "ell") -> out
+    starts("hello", "he") -> out
+
+    let parts = split("a,b,c", ",")
+    join(parts, "-") -> out
+    len(parts) -> out
+    len(push(parts, "d")) -> out
+
+    abs(-7) -> out
+    clamp(99, 0, 10) -> out
+    sqrt(9.0) -> out
+    seed(42)
+    rand() > 0 -> out
+}

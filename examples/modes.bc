@@ -1,0 +1,14 @@
+# set 可以在文件中间切换模式：之后的声明按新模式解析
+set mode easy
+fn a() -> 1 + 1                 # easy：表达式体、全推导
+
+set mode core
+fn b(x: i64): i64 {             # core：显式类型、花括号
+    ret x * 2
+}
+
+fn main() {
+    a() -> out
+    b(21) -> out
+    @opt -> out                 # 任意 set 都是编译期常量
+}

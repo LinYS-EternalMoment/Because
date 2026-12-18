@@ -1,0 +1,30 @@
+# raw 模式：必须标注类型、无别名、无检查、手动内存、可直接内联 C
+set mode raw
+set opt 3
+set check off
+set unsafe on
+set out raw_speed
+
+c {
+    static int64_t bc_mix(int64_t n) { int64_t s = 0; for (int64_t i = 0; i < n; i++) s += i ^ (i >> 3); return s; }
+}
+
+fn work(n: i64): i64 {
+    let p: ptr = alloc(64)
+    let s: i64 = 0
+    each (let i: i64 = 0; i < n; i = i + 1) {
+        s = s + i
+    }
+    free(p)
+    ret s
+}
+
+fn main(): i64 {
+    let t: i64 = now()
+    let a: i64 = work(20000000)
+    let b: i64 = bc_mix(20000000)
+    out(a)
+    out(b)
+    out(now() - t)
+    ret 0
+}
