@@ -7,6 +7,7 @@ build/*.c
 .diag-preview.png
 .editor-preview.png
 .gui-*.png
+_ide_*.png
 .design-*.png
 .design-*.miora
 tests/tmp/

@@ -12,9 +12,28 @@
   let checkTimer = null, busy = false;
   let API_BASE = null, online = false, retryTimer = null;
   let fontPx = 13.5, zoom = 100, raf = 0;
-  let matches = [], findIdx = 0, findQ = '';
+  let matches = [], findIdx = 0, findQ = '', findCase = false;
   let cmdItems = [], cmdSel = 0;
   let fileName = 'main.bc';
+  let curWord = '', wordHits = [];
+  let folded = new Set();          // start line numbers whose block is folded
+  let foldRanges = [];             // [{start, end}] computed from source
+  let runHistory = [];             // {name, time, elapsed, ok, lines}
+
+  /* ---- undo/redo: setRangeText clears the native undo stack, so we own one ---- */
+  const HIST = { stack: [], idx: -1, lock: false, last: 0 };
+  const HIST_LIMIT = 300;
+  /* ---- multi-document workspace ---- */
+  let docs = [], activeDoc = 0;
+  /* ---- code snippets: abbreviation -> template ($0 = final caret) ---- */
+  const SNIPPETS = {
+    'fn': 'fn ${1:name}(${2}) {\n    $0\n}',
+    'main': 'fn main() {\n    $0\n}',
+    'for': 'for ${1:i} in ${2:0}..${3:n} {\n    $0\n}',
+    'if': 'if ${1:cond} {\n    $0\n}',
+    'set': 'set ${1:key} ${2:value}',
+    'out': '${1:expr} -> out',
+  };
 
   const KW = new Set(), BUILTIN = new Set(), TYPES = new Set(), SETTINGS = new Set();
   const START_HINT = '双击 because.exe，或运行 because.exe ui';
@@ -33,6 +52,53 @@
     el.innerHTML = `<span class="tico"><svg class="icon"><use href="#i-${ico}"></use></svg></span><span>${esc(msg)}</span>`;
     box.appendChild(el);
     setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 220); }, 2600);
+  }
+
+  /* ---------------- history (undo / redo) ---------------- */
+  function histSnap() {
+    return { v: ta.value, s: ta.selectionStart, e: ta.selectionEnd };
+  }
+  function histReset() {
+    HIST.stack = [histSnap()]; HIST.idx = 0; HIST.last = Date.now();
+  }
+  function histPush(force) {
+    if (HIST.lock) return;
+    const now = Date.now();
+    const top = HIST.stack[HIST.idx];
+    if (top && top.v === ta.value) { top.s = ta.selectionStart; top.e = ta.selectionEnd; return; }
+    // Coalesce rapid typing into one step, but never merge an explicit edit.
+    if (!force && HIST.idx > 0 && now - HIST.last < 500 && top) {
+      HIST.stack[HIST.idx] = histSnap(); HIST.last = now; return;
+    }
+    HIST.stack = HIST.stack.slice(0, HIST.idx + 1);
+    HIST.stack.push(histSnap()); HIST.idx = HIST.stack.length - 1; HIST.last = now;
+    if (HIST.stack.length > HIST_LIMIT) { HIST.stack.shift(); HIST.idx--; }
+  }
+  function histRestore(snap) {
+    HIST.lock = true;
+    ta.value = snap.v;
+    ta.setSelectionRange(Math.min(snap.s, snap.v.length), Math.min(snap.e, snap.v.length));
+    HIST.lock = false;
+    markDirty(); refresh(); scheduleCheck(); updateWordHighlight();
+  }
+  function undo() {
+    if (HIST.idx <= 0) return;
+    HIST.idx--; histRestore(HIST.stack[HIST.idx]);
+    toast('撤销', ''); 
+  }
+  function redo() {
+    if (HIST.idx >= HIST.stack.length - 1) return;
+    HIST.idx++; histRestore(HIST.stack[HIST.idx]);
+    toast('重做', '');
+  }
+  /* Single editing gateway: every programmatic edit goes through here so the
+     undo stack stays coherent. `selA`/`selB` set the final caret. */
+  function applyEdit(text, a, b, mode, selA, selB) {
+    HIST.lock = true;
+    ta.setRangeText(text, a, b, mode || 'end');
+    if (selA !== undefined) ta.setSelectionRange(selA, selB === undefined ? selA : selB);
+    HIST.lock = false;
+    histPush(true); refresh(); scheduleCheck(); markDirty(); updateWordHighlight();
   }
 
   function measureCh(cs) {
@@ -186,6 +252,9 @@
   }
 
   function renderGutter() {
+    // Keep folds in sync with the exact text being rendered, independent of
+    // requestAnimationFrame timing (background tabs may throttle RAF).
+    if (symCache.v !== ta.value) computeFolds();
     const n = ta.value.split('\n').length;
     const p = posOf(caret()).line;
     const dg = new Map();
@@ -196,15 +265,21 @@
     let s = '';
     for (let i = 1; i <= n; i++) {
       const cls = dg.get(i) || (i === p ? 'cur' : '');
-      s += `<div class="gline ${cls}">${i}</div>`;
+      const fr = foldRanges.find(f => f.start === i);
+      const arrow = fr ? `<span class="fold-arrow ${folded.has(i) ? 'closed' : ''}" data-fold="${i}" title="折叠 / 展开 (点击)">${folded.has(i) ? '▸' : '▾'}</span>` : '';
+      s += `<div class="gline ${cls}">${arrow}${i}</div>`;
     }
     gutter.innerHTML = s;
+    gutter.querySelectorAll('.fold-arrow').forEach(el => {
+      el.addEventListener('click', e => { e.stopPropagation(); toggleFold(+el.dataset.fold); });
+    });
     gutter.style.transform = `translateY(${-ta.scrollTop}px)`;
   }
 
   function findMatches(q) {
     if (!q) return [];
-    const v = ta.value.toLowerCase(), needle = q.toLowerCase(), out = [];
+    const v = findCase ? ta.value : ta.value.toLowerCase();
+    const needle = findCase ? q : q.toLowerCase(), out = [];
     let i = 0;
     while ((i = v.indexOf(needle, i)) !== -1) { out.push(i); i += Math.max(1, needle.length); if (out.length > 400) break; }
     return out;
@@ -213,8 +288,41 @@
     findQ = $('find-input').value;
     matches = findMatches(findQ);
     findIdx = 0;
-    $('find-count').textContent = matches.length ? `${findIdx + 1} / ${matches.length}` : '0 / 0';
+    $('find-count').textContent = matches.length ? `1 / ${matches.length}` : '0 / 0';
+    renderMarks();  // immediate highlight, don't wait on throttled RAF
+  }
+  function doReplace(one) {
+    if (!findQ) { toast('先输入查找内容', 'warn'); return; }
+    matches = findMatches(findQ);
+    if (!matches.length) { toast('没有可替换的内容', 'warn'); return; }
+    const repl = $('replace-input').value;
+    if (one) {
+      const at = matches[findIdx] !== undefined ? matches[findIdx] : matches[0];
+      applyEdit(repl, at, at + findQ.length, 'end', at + repl.length, at + repl.length);
+      matches = findMatches(findQ);
+      findIdx = Math.min(findIdx, Math.max(0, matches.length - 1));
+      $('find-count').textContent = matches.length ? `${findIdx + 1} / ${matches.length}` : '0 / 0';
+      toast('已替换 1 处', 'ok');
+    } else {
+      // Replace from the end so earlier offsets stay valid.
+      const v = ta.value, count = matches.length;
+      let out = v;
+      for (let i = count - 1; i >= 0; i--) {
+        const at = matches[i];
+        out = out.slice(0, at) + repl + out.slice(at + findQ.length);
+      }
+      const caretPos = Math.min(ta.selectionStart, out.length);
+      applyEdit(out, 0, v.length, 'end', caretPos, caretPos);
+      matches = [];
+      $('find-count').textContent = '0 / 0';
+      toast(`已替换 ${count} 处`, 'ok');
+    }
     refresh();
+  }
+  function toggleReplace() {
+    const row = $('replace-row');
+    row.hidden = !row.hidden;
+    if (!row.hidden) { $('replace-input').focus(); }
   }
   function gotoFind(step) {
     if (!matches.length) return;
@@ -224,7 +332,7 @@
     const p = posOf(m);
     ta.scrollTop = Math.max(0, PAD_TOP + (p.line - 4) * LINE_H);
     $('find-count').textContent = `${findIdx + 1} / ${matches.length}`;
-    refresh();
+    renderMarks();
   }
   function bracketMarks() {
     const v = ta.value, p = caret();
@@ -255,9 +363,53 @@
     };
     return box(at) + box(target);
   }
+  function computeFolds() {
+    const lines = ta.value.split('\n');
+    const stack = [];
+    const ranges = [];
+    lines.forEach((raw, i) => {
+      const code = raw.replace(/\/\/.*$/, '').replace(/#.*$/, '');
+      for (const ch of code) {
+        if (ch === '{') stack.push(i + 1);
+        else if (ch === '}') {
+          const start = stack.pop();
+          if (start && i + 1 > start + 1) ranges.push({ start, end: i + 1 });
+        }
+      }
+    });
+    foldRanges = ranges;
+  }
+  function toggleFold(line) {
+    if (folded.has(line)) folded.delete(line); else folded.add(line);
+    refreshNow();  // immediate: folding is an interactive toggle, don't wait on RAF
+  }
+  function updateWordHighlight() {
+    const v = ta.value, p = caret();
+    // Only highlight when the caret sits on an identifier (no selection).
+    if (ta.selectionStart !== ta.selectionEnd) { curWord = ''; wordHits = []; return; }
+    const before = v[p - 1] || '', after = v[p] || '';
+    const idChar = c => /[A-Za-z0-9_\u4e00-\u9fa5]/.test(c || '');
+    if (!idChar(before) && !idChar(after)) { curWord = ''; wordHits = []; return; }
+    let a = p, b = p;
+    while (a > 0 && idChar(v[a - 1])) a--;
+    while (b < v.length && idChar(v[b])) b++;
+    const w = v.slice(a, b);
+    if (!w || w.length < 2) { curWord = ''; wordHits = []; return; }
+    if (w === curWord && wordHits.length) return;
+    curWord = w;
+    const re = new RegExp('(?<![A-Za-z0-9_\\u4e00-\\u9fa5])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-z0-9_\\u4e00-\\u9fa5])', 'g');
+    wordHits = [];
+    let m;
+    while ((m = re.exec(v)) !== null && wordHits.length < 500) { wordHits.push(m.index); re.lastIndex = m.index + w.length; }
+  }
   function renderMarks() {
     let s = '';
     const cur = posOf(caret()).line;
+    // Same-word occurrences (subtle outline), skip while find bar is active.
+    if (curWord && $('findbar').hidden) wordHits.forEach(i => {
+      const q = posOf(i);
+      s += `<div class="wordmark" style="top:${PAD_TOP + (q.line - 1) * LINE_H - ta.scrollTop}px;left:${PAD_LEFT + (q.col - 1) * CH - ta.scrollLeft}px;width:${CH * curWord.length}px;height:${LINE_H}px"></div>`;
+    });
     s += `<div class="mark curline" style="top:${PAD_TOP + (cur - 1) * LINE_H - ta.scrollTop}px"></div>`;
     diagnostics.forEach(d => {
       if (d.line > 0) {
@@ -271,6 +423,23 @@
     });
     s += bracketMarks();
     marks.innerHTML = s;
+    // Folded block covers live in a layer above the textarea (text stays intact).
+    const fl = $('fold-layer');
+    let fs = '';
+    folded.forEach(start => {
+      const fr = foldRanges.find(f => f.start === start);
+      if (!fr) return;
+      const top = PAD_TOP + (fr.start) * LINE_H - ta.scrollTop;
+      const height = Math.max(0, (fr.end - fr.start - 1) * LINE_H);
+      if (height > 0 && top < ta.clientHeight && top + height > 0) {
+        fs += `<div class="fold-cover" style="top:${top}px;height:${height}px" data-fold="${start}" title="点击展开">
+                <span>⋯ ${fr.end - fr.start - 1} 行已折叠</span></div>`;
+      }
+    });
+    fl.innerHTML = fs;
+    fl.querySelectorAll('.fold-cover').forEach(el => {
+      el.addEventListener('click', e => { e.stopPropagation(); toggleFold(+el.dataset.fold); });
+    });
   }
 
   function refresh() {
@@ -278,6 +447,7 @@
     raf = requestAnimationFrame(() => { raf = 0; refreshNow(); });
   }
   function refreshNow() {
+    if (symCache.v !== ta.value) computeFolds();
     hlCode.innerHTML = ta.value.length > 200000 ? esc(ta.value) : highlight(ta.value);
     hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft;
     renderGutter(); renderMarks();
@@ -286,6 +456,7 @@
     const n = ta.value.split('\n').length;
     $('st-lines').textContent = n + ' 行';
     $('fb-lines').textContent = n + ' 行';
+    if ($('crumb-file')) updateCrumb();
   }
 
   /* ---------------- panel ---------------- */
@@ -426,8 +597,30 @@
       if (r.diagnostics.length) appendOut('编译失败，见「问题」面板', 'err');
       else appendOut(`完成  ${r.elapsed || 0} ms`, 'ok');
       $('st-time').textContent = (r.elapsed || 0).toFixed(0) + ' ms';
+      runHistory.unshift({ name: fileName, time: new Date().toLocaleTimeString(),
+        elapsed: Math.round(r.elapsed || 0), ok: !r.diagnostics.length,
+        lines: r.stdout || '' });
+      if (runHistory.length > 30) runHistory.pop();
     } catch (e) { appendOut('错误：' + e.message, 'err'); }
     setBusy(false);
+  }
+  function showRunHistory() {
+    setTab('output');
+    if (!runHistory.length) { out('<div class="welcome"><div class="welcome-sub">还没有运行记录。</div></div>'); return; }
+    let html = '<div class="welcome"><div class="welcome-title">运行历史</div><div class="welcome-sub">最近 ' + runHistory.length + ' 次运行</div>';
+    runHistory.forEach((h, i) => {
+      html += `<div class="hist-item" data-i="${i}"><span class="hist-dot ${h.ok ? 'ok' : 'err'}"></span>
+        <span class="hist-time">${esc(h.time)}</span><span class="hist-name">${esc(h.name)}</span>
+        <span class="hist-elapsed">${h.elapsed} ms</span></div>`;
+    });
+    html += '</div>';
+    out(html);
+    $('view-output').querySelectorAll('.hist-item').forEach(el => el.addEventListener('click', () => {
+      const h = runHistory[+el.dataset.i];
+      out(''); appendOut('$ because run ' + h.name + '  [' + h.time + ']', 'cmd');
+      (h.lines || '').split('\n').forEach(l => appendOut(l));
+      appendOut('— 历史记录，' + h.elapsed + ' ms —', 'note');
+    }));
   }
   async function doEmit() {
     setTab('c');
@@ -487,11 +680,11 @@
       // complete statement the compiler associated it to.
       const L = lineBounds(p);
       const indent = (L.text.match(/^[ \t]*/) || [''])[0];
-      replaceRange(L.a, L.b, indent + it.insert);
+      applyEdit(indent + it.insert, L.a, L.b, 'end');
     } else {
       const from = lineStart(it.line) + it.start;
-      ta.setRangeText(it.insert, from, p, 'end');
-      hidePopup(); refresh(); scheduleCheck();
+      applyEdit(it.insert, from, p, 'end');
+      hidePopup();
     }
     if (it.whole) hidePopup();
   }
@@ -503,9 +696,58 @@
     } catch (e) { hidePopup(); }
   }
 
+  /* ---------------- snippets & smart selection ---------------- */
+  function trySnippet() {
+    const p = caret(), v = ta.value;
+    const a = p, before = v.slice(0, p);
+    const m = before.match(/([A-Za-z_][\w]*)$/);
+    if (!m) return false;
+    const word = m[1], tpl = SNIPPETS[word];
+    if (!tpl) return false;
+    // Only expand at line start (ignoring indentation) to avoid hijacking typing.
+    const ls = v.lastIndexOf('\n', p - 1) + 1;
+    if (v.slice(ls, a - word.length).trim() !== '') return false;
+    const from = a - word.length;
+    // Build a template with ${n:default} placeholders tracked as tab stops.
+    const stops = [];
+    const body = tpl.replace(/\$\{(\d+):([^}]*)\}/g, (_, n, def) => {
+      stops.push({ n: +n, def });
+      return def;
+    }).replace(/\$0/g, '\u0000');
+    const caretZero = body.indexOf('\u0000');
+    const final = body.replace(/\u0000/g, '');
+    applyEdit(final, from, p, 'end');
+    // Place caret at the first placeholder's end for quick typing.
+    if (stops.length) {
+      const firstStop = stops.slice().sort((x, y) => x.n - y.n)[0];
+      const idx = final.indexOf(firstStop.def);
+      if (idx >= 0) ta.setSelectionRange(from + idx, from + idx + firstStop.def.length);
+    } else if (caretZero >= 0) {
+      ta.setSelectionRange(from + caretZero, from + caretZero);
+    }
+    refresh(); hidePopup();
+    toast('展开片段：' + word, 'ok');
+    return true;
+  }
+  function selectNextMatch() {
+    const p = caret(), v = ta.value;
+    const m = v.slice(0, p).match(/([A-Za-z_\u4e00-\u9fa5][\w\u4e00-\u9fa5]*)$/);
+    if (!m) return;
+    const w = m[1];
+    const re = new RegExp('\\b' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'g');
+    let match;
+    while ((match = re.exec(v)) !== null) {
+      if (match.index >= p) { ta.focus(); ta.setSelectionRange(match.index, match.index + w.length); refresh(); return; }
+    }
+    re.lastIndex = 0;
+    if ((match = re.exec(v)) !== null) { ta.setSelectionRange(match.index, match.index + w.length); refresh(); }
+  }
+
   /* ---------------- editing helpers ---------------- */
   function markDirty() {
-    $('ft-dot').classList.add('dirty');
+    const d = active(); if (d) d.dirty = true;
+    const dot = $('ft-dot'); if (dot) dot.classList.add('dirty');
+    persistDocs();
   }
   function scheduleCheck() {
     clearTimeout(checkTimer);
@@ -518,9 +760,7 @@
     return { a, b, text: v.slice(a, b) };
   }
   function replaceRange(a, b, text, selA, selB) {
-    ta.setRangeText(text, a, b, 'select');
-    if (selA !== undefined) ta.setSelectionRange(selA, selB === undefined ? selA : selB);
-    refresh(); scheduleCheck(); markDirty();
+    applyEdit(text, a, b, 'select', selA, selB);
   }
   function indentSelection(back) {
     const a = ta.selectionStart, b = ta.selectionEnd, v = ta.value;
@@ -530,9 +770,8 @@
     const lines = block.split('\n').map(l => back ? l.replace(/^ {1,4}/, '') : '    ' + l);
     const text = lines.join('\n');
     const diff = text.length - block.length;
-    ta.setRangeText(text, la, lb, 'select');
-    ta.setSelectionRange(Math.max(la, a + (back ? -4 : 4)), Math.max(la, b + diff));
-    refresh(); scheduleCheck(); markDirty();
+    applyEdit(text, la, lb, 'select',
+      Math.max(la, a + (back ? -4 : 4)), Math.max(la, b + diff));
   }
   function autoIndentEnter() {
     const p = caret(), v = ta.value, L = lineBounds(p);
@@ -540,20 +779,16 @@
     const indent = (before.match(/^[ \t]*/) || [''])[0];
     const trimmed = before.trimEnd();
     const extra = /[{:]\s*$/.test(trimmed) || /->\s*$/.test(trimmed) ? '    ' : '';
-    ta.setRangeText('\n' + indent + extra, ta.selectionStart, ta.selectionEnd, 'end');
-    refresh(); scheduleCheck(); markDirty();
+    applyEdit('\n' + indent + extra, ta.selectionStart, ta.selectionEnd, 'end');
   }
   function autoPair(ch) {
     const a = ta.selectionStart, b = ta.selectionEnd;
     const close = CLOSE[ch];
     if (a !== b) {
-      ta.setRangeText(ch + ta.value.slice(a, b) + close, a, b, 'select');
-      ta.setSelectionRange(a + 1, b + 1);
+      applyEdit(ch + ta.value.slice(a, b) + close, a, b, 'select', a + 1, b + 1);
     } else {
-      ta.setRangeText(ch + close, a, b, 'end');
-      ta.setSelectionRange(a + 1, a + 1);
+      applyEdit(ch + close, a, b, 'end', a + 1, a + 1);
     }
-    refresh(); scheduleCheck(); markDirty();
   }
   function toggleComment() {
     const a = ta.selectionStart, b = ta.selectionEnd, v = ta.value;
@@ -565,15 +800,13 @@
       if (!l.trim()) return l;
       return all ? l.replace(/^(\s*)\/\/ ?/, '$1') : l.replace(/^(\s*)/, '$1// ');
     }).join('\n');
-    ta.setRangeText(next, la, lb, 'select');
-    refresh(); scheduleCheck(); markDirty();
+    applyEdit(next, la, lb, 'select');
   }
   function duplicateLine() {
     const v = ta.value, L = lineBounds(caret());
-    ta.setRangeText(L.text + '\n' + L.text, L.a, L.b, 'select');
-    const p = L.b + 1 + (caret() - L.a);
-    ta.setSelectionRange(p, p);
-    refresh(); scheduleCheck(); markDirty();
+    const off = caret() - L.a;
+    const p = L.b + 1 + off;
+    applyEdit(L.text + '\n' + L.text, L.a, L.b, 'end', p, p);
   }
   function moveLine(dir) {
     const v = ta.value, L = lineBounds(caret());
@@ -583,34 +816,190 @@
     const lo = dir < 0 ? other : L, hi = dir < 0 ? L : other;
     const text = hi.text + '\n' + lo.text;
     const off = caret() - L.a;
-    ta.setRangeText(text, lo.a, hi.b, 'select');
     const na = dir < 0 ? lo.a : lo.a + hi.text.length + 1;
-    ta.setSelectionRange(Math.min(na + off, na + lo.text.length), Math.min(na + off, na + lo.text.length));
-    refresh(); scheduleCheck(); markDirty();
+    const np = Math.min(na + off, na + lo.text.length);
+    applyEdit(text, lo.a, hi.b, 'end', np, np);
+  }
+  /* ---------------- multi-document workspace ---------------- */
+  let docSeq = 1;
+  function newDoc(name, content) {
+    return { id: docSeq++, name: name || ('untitled-' + docSeq + '.bc'),
+             content: content || '', dirty: false, cursor: 0, scroll: 0 };
+  }
+  function active() { return docs[activeDoc]; }
+  function syncDocFromEditor() {
+    const d = active(); if (!d) return;
+    d.content = ta.value; d.cursor = ta.selectionStart; d.scroll = ta.scrollTop;
+  }
+  function persistDocs() {
+    try {
+      const slim = docs.map(d => ({ name: d.name, content: d.content, dirty: d.dirty }));
+      store('bc-docs', JSON.stringify({ docs: slim, active: activeDoc }));
+    } catch (e) {}
+  }
+  function renderTabs() {
+    const strip = $('tabs-strip');
+    strip.innerHTML = docs.map((d, i) => {
+      const isActive = i === activeDoc;
+      const nm = isActive ? `<span id="ft-name" class="ft-name">${esc(d.name)}</span>` :
+                            `<span class="ft-name">${esc(d.name)}</span>`;
+      const dot = isActive ? `<span id="ft-dot" class="ft-dot ${d.dirty ? 'dirty' : ''} active-doc"></span>` :
+                             `<span class="ft-dot ${d.dirty ? 'dirty' : ''}"></span>`;
+      return `<div class="filetab ${isActive ? 'active' : ''}" data-slot="file-tab" data-i="${i}" title="${esc(d.name)}">
+        ${dot}${nm}<span class="ft-close" data-close="${i}" title="关闭 (Ctrl+W)"><svg class="icon sm"><use href="#i-x"></use></svg></span></div>`;
+    }).join('');
+    strip.querySelectorAll('.filetab').forEach(el => {
+      el.addEventListener('click', e => {
+        if (e.target.closest('.ft-close')) { closeDoc(+el.dataset.i); return; }
+        switchDoc(+el.dataset.i);
+      });
+    });
+    strip.scrollLeft = strip.scrollWidth;
+    updateCrumb();
+  }
+  function updateCrumb() {
+    const d = active(); if (!d) return;
+    $('crumb-file').textContent = d.name;
+    const p = posOf(caret());
+    const sym = findSymbolAtLine(p.line);
+    $('crumb-symbol').textContent = sym ? sym.name : '';
+  }
+  function switchDoc(i) {
+    if (i < 0 || i >= docs.length || i === activeDoc) return;
+    syncDocFromEditor();
+    activeDoc = i;
+    const d = active();
+    HIST.lock = true; ta.value = d.content; HIST.lock = false;
+    fileName = d.name;
+    histReset();
+    $('st-file').textContent = d.name;
+    try { ta.setSelectionRange(Math.min(d.cursor, ta.value.length), Math.min(d.cursor, ta.value.length)); } catch (e) {}
+    ta.scrollTop = d.scroll;
+    renderTabs(); refresh(); updateWordHighlight(); doCheck(true); renderOutline();
+    persistDocs();
+  }
+  function closeDoc(i) {
+    if (docs.length === 1) { toast('至少保留一个文件', 'warn'); return; }
+    syncDocFromEditor();
+    if (docs[i].dirty && !confirm('「' + docs[i].name + '」有未保存的修改，仍要关闭？')) return;
+    docs.splice(i, 1);
+    if (activeDoc >= docs.length) activeDoc = docs.length - 1;
+    else if (i < activeDoc) activeDoc--;
+    const d = active();
+    HIST.lock = true; ta.value = d.content; HIST.lock = false;
+    fileName = d.name; histReset();
+    $('st-file').textContent = d.name;
+    try { ta.setSelectionRange(Math.min(d.cursor, ta.value.length), Math.min(d.cursor, ta.value.length)); } catch (e) {}
+    renderTabs(); refresh(); updateWordHighlight(); renderOutline(); persistDocs();
+  }
+  function openTab(name, text) {
+    syncDocFromEditor();
+    docs.push(newDoc(name, text));
+    activeDoc = docs.length - 1;
+    fileName = name;
+    HIST.lock = true; ta.value = text; HIST.lock = false;
+    histReset();
+    $('st-file').textContent = name;
+    renderTabs(); refresh(); updateWordHighlight(); doCheck(true); renderOutline(); persistDocs();
+    toast('已打开 ' + name, 'ok');
   }
   function saveFile() {
     const blob = new Blob([ta.value], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob), a = document.createElement('a');
     a.href = url; a.download = fileName; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    $('ft-dot').classList.remove('dirty');
+    active().dirty = false;
+    const dot = $('ft-dot'); if (dot) dot.classList.remove('dirty');
+    persistDocs();
     toast('已保存 ' + fileName, 'ok');
   }
   function loadText(name, text) {
-    fileName = name;
-    $('st-file').textContent = name;
-    $('ft-name').textContent = name;
-    $('crumb').textContent = '工作区 / ' + name;
-    $('ft-dot').classList.remove('dirty');
-    ta.value = text; ta.scrollTop = 0;
-    out(''); refresh(); doCheck(true);
-    toast('已打开 ' + name, 'ok');
+    // Reuse the active tab when it is an untouched untitled document.
+    const d = active();
+    if (d && !d.dirty && /^untitled-/.test(d.name) && !d.content.trim()) {
+      d.name = name; d.content = text; d.cursor = 0; d.scroll = 0;
+      fileName = name;
+      HIST.lock = true; ta.value = text; HIST.lock = false;
+      histReset(); $('st-file').textContent = name;
+      renderTabs(); refresh(); updateWordHighlight(); doCheck(true); renderOutline(); persistDocs();
+      toast('已打开 ' + name, 'ok');
+    } else {
+      openTab(name, text);
+    }
   }
-  function loadLocal(f) {
-    if (!f) return;
-    const r = new FileReader();
-    r.onload = () => loadText(f.name, String(r.result || ''));
-    r.readAsText(f);
+  function loadLocalFiles(files) {
+    [...files].forEach((f, idx) => {
+      const r = new FileReader();
+      r.onload = () => {
+        if (idx === 0 && docs.length === 1 && !active().dirty && !active().content.trim()) loadText(f.name, String(r.result || ''));
+        else openTab(f.name, String(r.result || ''));
+      };
+      r.readAsText(f);
+    });
+  }
+  function loadLocal(f) { if (f) loadLocalFiles([f]); }
+
+  /* ---------------- symbol outline ---------------- */
+  // Because syntax is loose (several block styles, aliases), so a light
+  // line-based scan is more robust here than a full parse.
+  const SYMBOL_RE = /^\s*(?:fn|function|func|函数)\s+([A-Za-z_\u4e00-\u9fa5][\w\u4e00-\u9fa5]*)\s*\(/i;
+  const TYPE_RE = /^\s*(?:type|struct|enum|type\s|类型|结构)\s+([A-Za-z_\u4e00-\u9fa5][\w\u4e00-\u9fa5]*)/i;
+  const DEFINE_RE = /^\s*set\s+(?:define|const)\s+([A-Za-z_][\w]*)/i;
+  const CONSTJSON_RE = /^\s*set\s+const\s*\{/i;
+  let symCache = { v: null, list: [] };
+  function parseSymbols(src) {
+    if (symCache.v === src) return symCache.list;
+    const out = [];
+    src.split('\n').forEach((line, i) => {
+      const code = line.replace(/\/\/.*$/, '').replace(/#.*$/, '');
+      let m = code.match(SYMBOL_RE);
+      if (m) { out.push({ kind: 'fn', name: m[1], line: i + 1 }); return; }
+      m = code.match(TYPE_RE);
+      if (m) { out.push({ kind: 'type', name: m[1], line: i + 1 }); return; }
+      m = code.match(DEFINE_RE);
+      if (m) { out.push({ kind: 'const', name: m[1], line: i + 1 }); return; }
+      if (CONSTJSON_RE.test(code)) {
+        const keys = code.match(/"([A-Za-z_][\w]*)"\s*:/g) || [];
+        keys.forEach(k => out.push({ kind: 'const', name: k.replace(/["\s:]/g, ''), line: i + 1 }));
+      }
+    });
+    symCache = { v: src, list: out };
+    return out;
+  }
+  function findSymbolAtLine(line) {
+    const syms = parseSymbols(ta.value);
+    let best = null;
+    for (const s of syms) { if (s.line <= line) best = s; else break; }
+    return best;
+  }
+  function renderOutline() {
+    const filter = ($('outline-filter') && $('outline-filter').value || '').trim().toLowerCase();
+    const syms = parseSymbols(ta.value).filter(s => !filter || s.name.toLowerCase().includes(filter));
+    const box = $('outline-list'); if (!box) return;
+    const icons = { fn: 'ƒ', type: 'T', const: 'C', set: 'S' };
+    if (!syms.length) {
+      box.innerHTML = `<div class="outline-empty">${filter ? '没有匹配的符号' : '当前文件没有函数 / 类型 / 常量定义'}</div>`;
+      return;
+    }
+    box.innerHTML = syms.map(s =>
+      `<div class="outline-item k-${s.kind}" data-line="${s.line}" title="转到第 ${s.line} 行">
+         <span class="okind">${icons[s.kind] || '·'}</span>
+         <span class="oname">${esc(s.name)}</span>
+         <span class="oline">:${s.line}</span></div>`).join('');
+    box.querySelectorAll('.outline-item').forEach(el => el.addEventListener('click', () => {
+      gotoLine(+el.dataset.line);
+    }));
+  }
+  function gotoLine(line, col) {
+    const lines = ta.value.split('\n');
+    const ln = Math.max(1, Math.min(line || 1, lines.length));
+    let pos = 0; for (let i = 0; i < ln - 1; i++) pos += lines[i].length + 1;
+    pos += Math.max(0, (col || 1) - 1);
+    pos = Math.min(pos, ta.value.length);
+    ta.focus(); ta.setSelectionRange(pos, pos);
+    const target = Math.max(0, PAD_TOP + (ln - 3) * LINE_H);
+    ta.scrollTop = Math.max(0, target - ta.clientHeight / 2);
+    updateWordHighlight(); refresh();
   }
 
   /* ---------------- panel layout ---------------- */
@@ -675,10 +1064,31 @@
     { icon: 'trash', label: '清空输出', hint: '清空输出面板', keys: [], run: () => out('') },
     { icon: 'sparkles', label: '展开 pocoment 关联', hint: '把标志语句 / .* 展开成完整 Because', keys: ['Ctrl', 'Shift', 'E'], run: () => expandPocoment() },
     { icon: 'sparkles', label: '查看语言形状', hint: '列出当前代码生效的 op/rule/builtin/ctype/cast 塑形规则', keys: [], run: () => viewShape() },
+    { icon: 'undo', label: '撤销', hint: '回退上一步编辑', keys: ['Ctrl', 'Z'], run: () => undo() },
+    { icon: 'redo', label: '重做', hint: '恢复被撤销的编辑', keys: ['Ctrl', 'Shift', 'Z'], run: () => redo() },
+    { icon: 'hash', label: '转到行', hint: '跳到指定行号或行:列', keys: ['Ctrl', 'G'], run: () => showGoto() },
+    { icon: 'replace', label: '查找并替换', hint: '查找 / 替换 / 全部替换', keys: ['Ctrl', 'H'], run: () => openFind(true) },
+    { icon: 'list', label: '符号大纲', hint: '列出函数 / 类型 / 常量，点击跳转', keys: ['Ctrl', 'Shift', 'O'], run: () => { setTab('outline'); renderOutline(); $('outline-filter').focus(); } },
+    { icon: 'plus', label: '新建文件', hint: '打开一个新的编辑标签', keys: ['Ctrl', 'N'], run: () => openTab('untitled-' + docSeq + '.bc', '') },
+    { icon: 'x', label: '关闭当前文件', hint: '关闭活动标签', keys: ['Ctrl', 'W'], run: () => closeDoc(activeDoc) },
+    { icon: 'files', label: '下一个文件', hint: '切换标签', keys: ['Ctrl', 'Tab'], run: () => switchDoc((activeDoc + 1) % docs.length) },
+    { icon: 'maximize', label: '专注模式', hint: '隐藏所有非编辑界面', keys: ['F11'], run: () => toggleZen() },
+    { icon: 'terminal', label: '运行历史', hint: '查看最近的编译运行记录', keys: [], run: () => showRunHistory() },
+    { icon: 'sparkles', label: '选择下一个相同词', hint: '多重选择式地跳转匹配', keys: ['Ctrl', 'Shift', 'D'], run: () => selectNextMatch() },
   ];
   function renderCmd(q) {
-    const needle = (q || '').toLowerCase().trim();
-    cmdItems = COMMANDS.filter(c => (c.label + ' ' + c.hint + ' ' + c.keys.join(' ')).toLowerCase().includes(needle));
+    const raw = (q || '').trim();
+    const needle = raw.toLowerCase();
+    if (raw.startsWith('@')) {
+      const symQ = raw.slice(1).toLowerCase();
+      cmdItems = parseSymbols(ta.value)
+        .filter(s => !symQ || s.name.toLowerCase().includes(symQ))
+        .map(s => ({ icon: s.kind === 'fn' ? 'code' : 'hash', label: s.name,
+                     hint: ':' + s.line + ' · ' + s.kind, keys: [],
+                     run: () => gotoLine(s.line) }));
+    } else {
+      cmdItems = COMMANDS.filter(c => (c.label + ' ' + c.hint + ' ' + c.keys.join(' ')).toLowerCase().includes(needle));
+    }
     cmdSel = 0;
     const box = $('cmd-list');
     if (!cmdItems.length) { box.innerHTML = '<div class="cmd-empty">没有匹配的命令</div>'; return; }
@@ -708,18 +1118,42 @@
     renderCmd(''); $('cmd-input').focus();
   }
   function hideCmd() { $('cmd-overlay').hidden = true; }
-  function openFind() {
+  function openFind(withReplace) {
     $('findbar').hidden = false;
+    if (withReplace) $('replace-row').hidden = false;
     $('find-input').focus();
-    if (ta.selectionStart !== ta.selectionEnd) {
-      const s = ta.value.slice(ta.selectionStart, ta.selectionEnd);
-      if (s.length < 60 && !s.includes('\n')) $('find-input').value = s;
-    }
+    const s = ta.value.slice(ta.selectionStart, ta.selectionEnd);
+    if (s.length < 60 && !s.includes('\n')) $('find-input').value = s;
     updateFind();
   }
   function closeFind() {
     $('findbar').hidden = true; findQ = ''; matches = [];
     renderMarks(); refresh(); ta.focus();
+  }
+  function toggleFindCase() {
+    findCase = !findCase;
+    $('find-case').classList.toggle('on', findCase);
+    updateFind();
+  }
+  function showGoto() {
+    $('goto-overlay').hidden = false;
+    const p = posOf(caret());
+    $('goto-input').value = String(p.line);
+    $('goto-input').focus(); $('goto-input').select();
+  }
+  function hideGoto() { $('goto-overlay').hidden = true; ta.focus(); }
+  function submitGoto() {
+    const raw = $('goto-input').value.trim();
+    const m = raw.match(/^(\d+)(?::(\d+))?$/);
+    if (!m) { toast('输入「行号」或「行:列」', 'warn'); return; }
+    hideGoto(); gotoLine(+m[1], m[2] ? +m[2] : 1);
+  }
+  function toggleZen() {
+    const app = $('app');
+    const on = app.classList.toggle('zen');
+    $('btn-zen').innerHTML = `<svg class="icon"><use href="#i-${on ? 'minimize' : 'maximize'}"></use></svg>`;
+    toast(on ? '已进入专注模式（F11 退出）' : '已退出专注模式');
+    setTimeout(refresh, 60);
   }
   async function expandPocoment() {
     try {
@@ -727,8 +1161,7 @@
       if (r.error) { toast(r.error, 'warn'); return; }
       if (!r.changed) { toast('没有需要展开的标志语句', 'ok'); return; }
       const v = ta.value;
-      ta.setRangeText(r.code, 0, v.length, 'end');
-      refresh(); scheduleCheck(); markDirty();
+      applyEdit(r.code, 0, v.length, 'end');
       toast('pocoment 已展开（' + r.pocoment + '）', 'ok');
     } catch (e) { toast('展开失败：' + e.message, 'warn'); }
   }
@@ -780,18 +1213,38 @@
       if (e.key === 'Enter') { e.preventDefault(); execCmd(); return; }
       return;
     }
-    if (t === $('find-input')) {
-      if (e.key === 'Escape') { e.preventDefault(); closeFind(); return; }
-      if (e.key === 'Enter') { e.preventDefault(); gotoFind(e.shiftKey ? -1 : 1); return; }
+    if (!$('goto-overlay').hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); hideGoto(); return; }
+      if (e.key === 'Enter') { e.preventDefault(); submitGoto(); return; }
       return;
     }
+    if (t === $('find-input') || t === $('replace-input')) {
+      if (e.key === 'Escape') { e.preventDefault(); closeFind(); return; }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (t === $('replace-input')) doReplace(e.shiftKey);
+        else gotoFind(e.shiftKey ? -1 : 1);
+        return;
+      }
+      return;
+    }
+    if (e.key === 'F11') { e.preventDefault(); toggleZen(); return; }
     if (mod) {
       const k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
+      if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); return; }
       if (k === 'enter') { e.preventDefault(); doRun(); return; }
       if (k === 'k') { e.preventDefault(); showCmd(); return; }
+      if (k === 'g') { e.preventDefault(); showGoto(); return; }
+      if (k === 'h') { e.preventDefault(); openFind(true); return; }
+      if (e.shiftKey && k === 'o') { e.preventDefault(); setTab('outline'); renderOutline(); $('outline-filter').focus(); return; }
+      if (k === 'n') { e.preventDefault(); openTab('untitled-' + docSeq + '.bc', ''); return; }
+      if (k === 'w') { e.preventDefault(); closeDoc(activeDoc); return; }
+      if (k === 'tab') { e.preventDefault(); switchDoc((activeDoc + (e.shiftKey ? -1 : 1) + docs.length) % docs.length); return; }
       if (k === 'f') { e.preventDefault(); openFind(); return; }
       if (k === 's') { e.preventDefault(); saveFile(); return; }
       if (k === 'o') { e.preventDefault(); $('file-open').click(); return; }
+      if (e.shiftKey && k === 'd' && inEditor) { e.preventDefault(); selectNextMatch(); return; }
       if (k === 'd' && inEditor) { e.preventDefault(); duplicateLine(); return; }
       if (k === '/' && inEditor) { e.preventDefault(); toggleComment(); return; }
       if (k === '=' || k === '+') { e.preventDefault(); setFont(fontPx + 1); return; }
@@ -821,7 +1274,8 @@
         indentSelection(e.shiftKey); return;
       }
       if (e.shiftKey) { indentSelection(true); return; }
-      if (!online) { const p = caret(); ta.setRangeText('    ', p, p, 'end'); refresh(); markDirty(); return; }
+      if (trySnippet()) return;
+      if (!online) { const p = caret(); applyEdit('    ', p, p, 'end'); return; }
       requestComplete(); return;
     }
     if (CLOSE[e.key] && !e.altKey) {
@@ -835,14 +1289,17 @@
   }
   document.addEventListener('keydown', onKeydown);
 
-  ta.addEventListener('input', () => { markDirty(); refresh(); hidePopup(); scheduleCheck(); if (!$('findbar').hidden) updateFind(); else { findQ = ''; matches = []; } });
+  ta.addEventListener('input', () => {
+    histPush(false); markDirty(); refresh(); hidePopup(); updateWordHighlight(); scheduleCheck();
+    if (!$('findbar').hidden) updateFind(); else { findQ = ''; matches = []; }
+  });
   ta.addEventListener('scroll', () => {
     hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft;
     renderGutter(); renderMarks();
   });
-  ta.addEventListener('click', () => { refresh(); hidePopup(); });
+  ta.addEventListener('click', () => { refresh(); hidePopup(); updateWordHighlight(); });
   ta.addEventListener('keyup', e => {
-    if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End','PageUp','PageDown'].includes(e.key)) refresh();
+    if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End','PageUp','PageDown'].includes(e.key)) { updateWordHighlight(); refresh(); }
   });
   ta.addEventListener('wheel', e => {
     if (e.ctrlKey) { e.preventDefault(); setFont(fontPx + (e.deltaY < 0 ? 1 : -1)); }
@@ -860,11 +1317,23 @@
   $('btn-font-sm').addEventListener('click', () => setFont(fontPx - 1));
   $('btn-font-lg').addEventListener('click', () => setFont(fontPx + 1));
   $('st-zoom').addEventListener('click', () => setFont(13.5));
-  $('file-open').addEventListener('change', e => { loadLocal(e.target.files[0]); e.target.value = ''; });
+  $('file-open').addEventListener('change', e => { loadLocalFiles(e.target.files); e.target.value = ''; });
   $('find-input').addEventListener('input', updateFind);
+  $('replace-input').addEventListener('input', () => {});
   $('find-next').addEventListener('click', () => gotoFind(1));
   $('find-prev').addEventListener('click', () => gotoFind(-1));
   $('find-close').addEventListener('click', closeFind);
+  $('find-case').addEventListener('click', toggleFindCase);
+  $('find-replace-toggle').addEventListener('click', toggleReplace);
+  $('replace-one').addEventListener('click', () => doReplace(true));
+  $('replace-all').addEventListener('click', () => doReplace(false));
+  $('btn-newtab').addEventListener('click', () => openTab('untitled-' + docSeq + '.bc', ''));
+  $('btn-goto').addEventListener('click', showGoto);
+  $('btn-outline').addEventListener('click', () => { setTab('outline'); renderOutline(); });
+  $('btn-zen').addEventListener('click', toggleZen);
+  $('btn-zen-exit').addEventListener('click', toggleZen);
+  $('goto-overlay').addEventListener('mousedown', e => { if (e.target === $('goto-overlay')) hideGoto(); });
+  $('outline-filter').addEventListener('input', renderOutline);
   $('cmd-input').addEventListener('input', e => renderCmd(e.target.value));
   $('cmd-overlay').addEventListener('mousedown', e => { if (e.target === $('cmd-overlay')) hideCmd(); });
   $('btn-retry').addEventListener('click', async () => {
@@ -872,7 +1341,10 @@
     if (await connect()) { await bootMetadata(); doCheck(true); appendOut('已连接编译器服务', 'ok'); toast('已连接编译器服务', 'ok'); }
     else appendOut('仍未连接 — ' + START_HINT, 'err');
   });
-  document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => setTab(t.dataset.tab)));
+  document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+    setTab(t.dataset.tab);
+    if (t.dataset.tab === 'outline') renderOutline();
+  }));
   $('btn-theme').addEventListener('click', () => {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     document.documentElement.dataset.theme = next;
@@ -918,14 +1390,27 @@
     out('');
     if (await connect()) await bootMetadata();
     else appendOut('未连接编译器服务 — ' + START_HINT, 'err');
-    if (!ta.value) {
-      try {
-        const r = await api('/api/example?name=hello.bc');
-        ta.value = r.code;
-      } catch (e) {
-        ta.value = 'set mode easy\nset opt 3\n\nfn main()\n    "hello, because" -> out\n';
+    // Restore the workspace session, or seed with the hello example.
+    let restored = false;
+    try {
+      const saved = JSON.parse(load('bc-docs') || 'null');
+      if (saved && Array.isArray(saved.docs) && saved.docs.length) {
+        docs = saved.docs.map(d => newDoc(d.name || 'untitled.bc', d.content || ''));
+        docs.forEach((d, i) => { d.dirty = !!(saved.docs[i] && saved.docs[i].dirty); });
+        activeDoc = Math.min(saved.active || 0, docs.length - 1);
+        restored = true;
       }
+    } catch (e) {}
+    if (!restored) {
+      let code = 'set mode easy\nset opt 3\n\nfn main()\n    "hello, because" -> out\n';
+      try { code = (await api('/api/example?name=hello.bc')).code; } catch (e) {}
+      docs = [newDoc('main.bc', code)]; activeDoc = 0;
     }
+    const d0 = active();
+    HIST.lock = true; ta.value = d0.content; HIST.lock = false;
+    fileName = d0.name;
+    $('st-file').textContent = d0.name;
+    histReset(); renderTabs(); renderOutline();
     refresh();
     booted = true;
     if (online) doCheck(true);

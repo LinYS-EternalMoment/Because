@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 FROZEN = getattr(sys, "frozen", False)
 BUNDLE = getattr(sys, "_MEIPASS", None)          # PyInstaller onefile unpack dir
 ROOT = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 # Every ceiling in the language is a `set` key. Defaults are deliberately
 # enormous: they only exist to stop a runaway program from eating all memory.
