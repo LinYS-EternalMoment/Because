@@ -3,7 +3,7 @@
 > 一门后端语言。代码描述「因为」，不描述「步骤」。
 > 编译成 C，再由本地 C 编译器生成**原生机器码**——没有虚拟机，没有解释器。
 
-版本 0.6.0 · 目录 `G:\code\Because`
+版本 0.7.0 · 目录 `G:\code\Because`
 
 ---
 
@@ -24,6 +24,26 @@
   because.exe lib std/math             :: 查看某个库
   because.exe config app.bc -o cfg.json:: 导出有效配置为 JSON
   ```
+
+## v0.7 新增：塑形层——`set` 定义语言本身
+
+C++ 强在可塑性。v0.7 把 `set` 从配置开关升级成**语言塑形 DSL**：在词法/语法/类型/生成/分发五层改写语言本身。详见 `docs/SPEC.md` §2.24。
+
+```because
+set op "<+>" 11 "(($1) + ($2) + 1)"       :: 自定义运算符（符号 优先级 C模板）
+set rule "hi $1" "\"hello \" + $1"        :: 自定义语句形态（源码改写，行号不变）
+set builtin "avg($x,$y)" "(($x+$y)/2)"    :: 自定义内置函数
+set ctype "myint" "int64_t"               :: 自定义类型名
+set cast "BStr>num" "2"                   :: 自定义类型转换（数值上下文触发）
+```
+
+全部支持 `set {json}` 批量与 `sit` 别名；库 JSON 也能带 `op`/`rule`/`builtin`/`ctype`/`cast` 键——
+一份方言库让 `in::->` 之后的代码用完全不同的写法。
+`because config <file>` 导出的 `shape` 段可被 `in::->` 再导入，**方言即数据**；
+`because shape <file>` 查看某份代码生效的塑形规则，编辑器 `/api/shape` 同款。
+源码里的 `set` 塑形优先于库。 `$1`/`$2` 或 `$lhs`/`$rhs`、`$lhs_type` 在模板里替换实参/类型。
+
+示例：`examples/dialect_demo.bc`（自定义运算符 + 内置 + 规则改写）。
 
 ## v0.6 新增：JSON 库系统 `in::->`（配置即库）
 
@@ -388,6 +408,7 @@ req_method req_body res_text res_json arg argc panic assert sub pow`。
 | `examples/because.bc` | v0.5 因果语法家族：原因词、结果词、倒装、理由注解、自省 |
 | `examples/pocoment.bc` | v0.5 简写模式：标志性语句与 `.*` 自动关联 |
 | `examples/libs_demo.bc` | v0.6 用 `in::->` 导入官方库的平方/阶乘/字符串工具 |
+| `examples/dialect_demo.bc` | v0.7 塑形层：自定义运算符/内置/语句形态/类型 |
 | `examples/lib_helpers.bc` | 被 `use` 导入的示例模块 |
 
 跑测试：

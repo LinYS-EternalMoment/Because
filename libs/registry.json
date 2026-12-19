@@ -1,6 +1,6 @@
 {
   "name": "official",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Because 官方库索引。用 in::-> \"<name>\" 导入。",
   "libraries": [
     {"name": "std/base", "version": "1.0.0", "description": "基础小函数、别名与常量（inc/dec/even/odd/twice）"},
@@ -11,6 +11,7 @@
     {"name": "std/http", "version": "1.0.0", "description": "HTTP 状态码常量与响应快捷宏"},
     {"name": "presets/fast", "version": "1.0.0", "description": "纯 set 配置预设：性能优先（core + O3 + 关闭边界检查）"},
     {"name": "presets/safe", "version": "1.0.0", "description": "纯 set 配置预设：安全优先（检查 + 高精度整数）"},
-    {"name": "third/template", "version": "1.0.0", "description": "第三方库模板：复制到自己的服务器即可用 https:// 导入"}
+    {"name": "third/template", "version": "1.0.0", "description": "第三方库模板：复制到自己的服务器即可用 https:// 导入"},
+    {"name": "dialect/mathplus", "version": "1.0.0", "description": "方言示例：用 op/builtin/ctype 塑形语言（<+> 加一、avg 均值、index 类型）"}
   ]
 }

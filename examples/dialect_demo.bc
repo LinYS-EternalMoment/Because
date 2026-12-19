@@ -1,0 +1,14 @@
+# v0.7 塑形层演示：用 set 重塑语言本身
+# 五类写法：op / rule / builtin / ctype / cast，都支持 JSON 批量。
+
+set op "<+>" 11 "(($1) + ($2) + 1)"        # 自定义运算符：a <+> b == a + b + 1
+set builtin "avg($x,$y)" "(($x + $y) / 2)" # 自定义内置函数：均值
+set rule "say $1" "\"Because: \" + $1"     # 自定义语句形态：say x -> 拼前缀
+set ctype "index" "int64_t"                # 自定义类型名（映射 C 类型）
+
+fn main() {
+    12 -> out                              # 原生写法不受影响
+    (7 <+> 8) -> out                       # 新运算符 = 16
+    avg(10, 20) -> out                     # 新内置 = 15
+    say "可塑性" -> out                    # 新语句形态
+}

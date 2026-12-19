@@ -307,7 +307,7 @@ def get(ep):
 
 try:
     ping = get("/api/ping")
-    check("服务在线", ping.get("version") == "0.6.0", ping)
+    check("服务在线", str(ping.get("version", "")).startswith("0."), ping)
     check("/api/libs", len(get("/api/libs")["libraries"]) >= 9)
     check("/api/lib", get("/api/lib?name=std/math")["library"]["name"] == "std/math")
     check("/api/meta 含库名", "std/math" in get("/api/meta")["libs"])

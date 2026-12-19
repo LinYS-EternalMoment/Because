@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 FROZEN = getattr(sys, "frozen", False)
 BUNDLE = getattr(sys, "_MEIPASS", None)          # PyInstaller onefile unpack dir
 ROOT = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 # Every ceiling in the language is a `set` key. Defaults are deliberately
 # enormous: they only exist to stop a runaway program from eating all memory.
@@ -389,6 +389,9 @@ LIB_CONTENT_KEYS = {
     "set", "settings", "alias", "aliases", "const", "consts",
     "macro", "macros", "code", "source", "chead", "c",
     "deps", "dependencies", "keywords", "provides",
+    # v0.7 shaping: a library may reshape the language itself
+    "op", "ops", "rule", "rules", "builtin", "builtins",
+    "ctype", "ctypes", "cast", "casts", "dialect", "shape",
 }
 LIB_STRUCT_KEYS = {
     "name", "version", "description", "because", "author", "license", "url",
@@ -401,10 +404,17 @@ LIB_IN_SUFFIX = re.compile(r"^\s*in\s+(.*?)\s*::\s*->\s*(.*)$", re.I)
 LIB_STATE: dict = {}
 
 
+SHAPE_KEYS = ("op", "rule", "builtin", "ctype", "cast")
+
+
+def _new_shapes():
+    return {k: {} for k in SHAPE_KEYS}
+
+
 def _new_lib_state():
     return {"set": {}, "alias": {}, "const": {}, "macro": {}, "code": [],
             "chead": [], "loaded": [], "provides": [], "warnings": [],
-            "wants_chead": False}
+            "wants_chead": False, "shape": _new_shapes()}
 
 
 def lib_option(src, key):
@@ -593,9 +603,15 @@ def apply_lib(doc, label, kind, src="", base_dir=None, line=0, depth=0, seen=Non
     if need.startswith(">") and need[1:].strip() > VERSION:
         st["warnings"].append(f"库 {label} 需要 Because {need}，当前 {VERSION}")
     settings = doc.get("set", doc.get("settings", {}))
+    # "Configuration is a library": bare top-level settings keys are settings
+    # even when the document also carries shaping/content sections.
+    extra = {k: v for k, v in doc.items()
+             if k not in LIB_STRUCT_KEYS and k not in LIB_CONTENT_KEYS}
+    merged = dict(extra)
     if isinstance(settings, dict):
-        for k, v in settings.items():
-            st["set"][str(k)] = v
+        merged.update(settings)
+    for k, v in merged.items():
+        st["set"][str(k)] = v
     for key_name, target in (("alias", "alias"), ("aliases", "alias"),
                              ("const", "const"), ("consts", "const"),
                              ("macro", "macro"), ("macros", "macro")):
@@ -604,11 +620,35 @@ def apply_lib(doc, label, kind, src="", base_dir=None, line=0, depth=0, seen=Non
             for a, b in v.items():
                 st[target][str(a)] = b if target == "macro" else (
                     b if target == "const" else str(b))
+    # v0.7: a library can reshape the language, not just contribute code.
+    sh = st["shape"]
+    for key_name, target in (("op", "op"), ("ops", "op"), ("rule", "rule"),
+                             ("rules", "rule"), ("builtin", "builtin"),
+                             ("builtins", "builtin"), ("ctype", "ctype"),
+                             ("ctypes", "ctype"), ("cast", "cast"), ("casts", "cast")):
+        v = doc.get(key_name)
+        if isinstance(v, dict):
+            for k, d in v.items():
+                add_shape(sh, target, k, d)
+    nested = doc.get("shape", doc.get("dialect_rules", {}))
+    if isinstance(nested, dict):
+        for k in SHAPE_KEYS:
+            v = nested.get(k)
+            if isinstance(v, dict):
+                for a, b in v.items():
+                    add_shape(sh, k, a, b)
     provides = doc.get("provides", doc.get("keywords", []))
     if isinstance(provides, str):
         provides = [provides]
     if isinstance(provides, list):
         st["provides"].extend(str(x) for x in provides)
+    for p in sh["builtin"]:
+        m = re.match(r"\s*([\w\u4e00-\u9fff]+)\s*\(", p)
+        if m and m.group(1) not in st["provides"]:
+            st["provides"].append(m.group(1))
+    for p in sh["op"]:
+        if p not in st["provides"]:
+            st["provides"].append(p)
     code = _lib_lines(doc.get("code", doc.get("source", [])))
     if code:
         st["code"].append((str(doc.get("name", label)), code))
@@ -731,10 +771,20 @@ def expand_macros(src: str, macros=None) -> str:
                     args, end = _scan_macro_args(line, m.end() - 1)
                     if end < 0:
                         break
+                    # v0.7: exact arity enables overloads (`f($x)` vs `f($x,$y)`);
+                    # `$*` / `$...` collect the rest as a variadic list.
+                    variadic = any(p in ("*", "...") for p in params)
+                    if not variadic and len(args) != len(params):
+                        break
                     repl = tpl
                     for idx, p in enumerate(params):
-                        repl = repl.replace("$" + p, args[idx] if idx < len(args) else "0")
-                        repl = repl.replace(f"${idx + 1}", args[idx] if idx < len(args) else "0")
+                        val = ", ".join(args[idx:]) if p in ("*", "...") else (
+                            args[idx] if idx < len(args) else "0")
+                        if p in ("*", "..."):
+                            repl = repl.replace("$*", val).replace("$...", val)
+                        else:
+                            repl = repl.replace("$" + p, val)
+                            repl = repl.replace(f"${idx + 1}", val)
                     if repl == line[m.start():end + 1]:
                         break
                     line = line[:m.start()] + repl + line[end + 1:]
@@ -746,6 +796,233 @@ def expand_macros(src: str, macros=None) -> str:
     if src.endswith("\n"):
         res += "\n"
     return res
+
+
+# --------------------------------------------------------------------------
+# v0.7: the shaping layer -- `set` defines the language, not just options.
+# Shaping rules are known BEFORE lexing (they can introduce new operators and
+# new statement shapes), so they are scanned from source text like limits.
+# --------------------------------------------------------------------------
+SHAPE_SCAN = re.compile(
+    r"(?m)^\s*(?:set|sit)\s+(op|rule|builtin|ctype|cast)\s+(.+)$", re.I)
+
+
+def _shape_quoted(rest):
+    """Parse a `set op/rule/...` tail into ordered fields.
+
+    Quoted strings (with escaped quotes) *and* bare tokens are both kept, so
+      set op "<+>" 11 "(($1) + ($2))"   -> ['<+>', '11', '(($1) + ($2))']
+      set rule "hi $1" "\\"hi \\" + $1"  -> ['hi $1', '"hi " + $1']
+    Backslashes before other characters are preserved verbatim (regex/C
+    templates rely on them), only the enclosing quote and backslash unescape.
+    """
+    out = []
+    i, n = 0, len(rest)
+    while i < n:
+        ch = rest[i]
+        if ch in ('"', "'"):
+            quote, i = ch, i + 1
+            buf = []
+            while i < n:
+                c = rest[i]
+                if c == "\\" and i + 1 < n:
+                    nxt = rest[i + 1]
+                    if nxt == quote or nxt == "\\":
+                        buf.append(nxt)
+                    else:
+                        buf.append(c)
+                        buf.append(nxt)
+                    i += 2
+                elif c == quote:
+                    i += 1
+                    break
+                else:
+                    buf.append(c)
+                    i += 1
+            out.append("".join(buf))
+        elif ch.isspace():
+            i += 1
+        else:
+            j = i
+            while j < n and not rest[j].isspace() and rest[j] not in ('"', "'"):
+                j += 1
+            if j > i:
+                out.append(rest[i:j])
+                i = j
+            else:
+                i += 1
+    return out
+
+
+def norm_op(spec, val):
+    """Normalize one operator definition into {'prec', 'c', 'kind'}."""
+    if isinstance(val, dict):
+        d = {"prec": int(val.get("prec", 10)),
+             "c": str(val.get("c", val.get("template", ""))),
+             "kind": str(val.get("kind", "infix"))}
+        return d if d["c"] else None
+    if isinstance(val, (list, tuple)) and len(val) >= 2:
+        try:
+            prec = int(val[0])
+            return {"prec": prec, "c": str(val[1]),
+                    "kind": str(val[2]) if len(val) > 2 else "infix"}
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def norm_builtin(spec, val):
+    if isinstance(val, dict):
+        return {"c": str(val.get("c", val.get("template", ""))),
+                "ret": str(val.get("ret", val.get("type", "int64_t")))}
+    return {"c": str(val), "ret": "int64_t"}
+
+
+def add_shape(shapes, kind, key, val):
+    """Register one shaping rule, tolerating the several equivalent spellings."""
+    if not key:
+        return
+    key = str(key).strip()
+    if kind == "op":
+        d = norm_op(key, val)
+        if d:
+            shapes["op"][key] = d
+    elif kind == "builtin":
+        d = norm_builtin(key, val)
+        if d["c"]:
+            shapes["builtin"][key] = d
+    elif kind == "ctype":
+        shapes["ctype"][str(key)] = str(val)
+    elif kind == "cast":
+        shapes["cast"][str(key).lower()] = str(val)
+    elif kind == "rule":
+        shapes["rule"][str(key)] = str(val)
+
+
+def source_shapes(src: str) -> dict:
+    """Scan `set op/rule/builtin/ctype/cast` from raw source text.
+
+    Two spellings are accepted:
+      set op "<+>" 10 "(($1) + ($2))"
+      set op {"<+>": {"prec": 10, "c": "..."}, ...}   (JSON batch)
+    """
+    out = _new_shapes()
+    for m in SHAPE_SCAN.finditer(src or ""):
+        kind, rest = m.group(1).lower(), m.group(2).strip()
+        rest = _split_comment(rest)[0].strip()
+        if rest.startswith("{"):
+            try:
+                doc = json.loads(rest)
+            except ValueError:
+                continue
+            if isinstance(doc, dict):
+                for k, v in doc.items():
+                    add_shape(out, kind, k, v)
+            continue
+        q = _shape_quoted(rest)
+        if kind == "op":
+            if len(q) >= 3:
+                try:
+                    prec = int(q[1])
+                except ValueError:
+                    prec = 10
+                add_shape(out, "op", q[0], {"prec": prec, "c": q[2], "kind": "infix"})
+            elif len(q) >= 2:
+                add_shape(out, "op", q[0], {"prec": 10, "c": q[1], "kind": "infix"})
+        elif kind in ("builtin", "ctype", "cast", "rule") and len(q) >= 2:
+            add_shape(out, kind, q[0], q[1])
+        elif kind == "rule" and len(q) == 1:
+            add_shape(out, "rule", q[0], "")
+    return out
+
+
+def merge_shapes(*dicts):
+    """Later rule sets win. Used to combine libraries + source-level `set`."""
+    out = _new_shapes()
+    for d in dicts:
+        if not d:
+            continue
+        for k in SHAPE_KEYS:
+            if isinstance(d.get(k), dict):
+                out[k].update(d[k])
+    return out
+
+
+def shape_ops(shapes=None):
+    """Operator symbols introduced by shaping, longest first (lexer needs it)."""
+    st = shapes if shapes is not None else (LIB_STATE.get("shape") or _new_shapes())
+    return sorted((k for k, v in st.get("op", {}).items() if v.get("kind", "infix") == "infix"),
+                  key=lambda x: (-len(x), x))
+
+
+def shape_prec(shapes=None):
+    st = shapes if shapes is not None else (LIB_STATE.get("shape") or _new_shapes())
+    return {k: int(v.get("prec", 10)) for k, v in st.get("op", {}).items()
+            if v.get("kind", "infix") == "infix"}
+
+
+def _rule_to_regex(pattern):
+    """`repeat $n times` / `$1` / `$*` -> a compiled regex with numbered groups."""
+    parts = re.split(r"(\$[1-9]|\$\*|\$[A-Za-z_一-龥][\w一-龥]*)", pattern)
+    rx, n = [], 0
+    names = {}
+    for p in parts:
+        if p.startswith("$") and len(p) > 1:
+            n += 1
+            names.setdefault(p, n)
+            rx.append(r"(.+?)" if p == "$*" else r"(\S+)")
+        else:
+            rx.append(re.escape(p))
+    return re.compile("".join(rx)), names
+
+
+def apply_shape_rules(src: str, shapes=None) -> str:
+    """User-defined source rewriting: one line in -> one line out (line numbers
+    never move). `$1`/`$name` placeholders capture and replay text verbatim."""
+    st = shapes if shapes is not None else (LIB_STATE.get("shape") or _new_shapes())
+    rules = st.get("rule", {})
+    if not rules:
+        return src
+    compiled = []
+    for pat, tpl in rules.items():
+        try:
+            rx, names = _rule_to_regex(str(pat))
+            compiled.append((rx, names, str(tpl)))
+        except re.error:
+            continue
+    if not compiled:
+        return src
+    out = []
+    for raw in src.splitlines():
+        code = _split_comment(raw)[0]
+        if not code.strip() or re.match(r"^\s*(?:set|sit|in)\b", code, re.I):
+            out.append(raw)
+            continue
+        tail = raw[len(code):]
+        for rx, names, tpl in compiled:
+            m = rx.search(code)
+            if not m:
+                continue
+            repl = tpl
+            for name, idx in names.items():
+                val = m.group(idx) if idx <= m.re.groups else ""
+                repl = repl.replace(name, val)
+            repl = repl.replace("$*", m.group(0))
+            code = code[:m.start()] + repl + code[m.end():]
+        out.append(code + tail)
+    res = "\n".join(out)
+    if src.endswith("\n"):
+        res += "\n"
+    return res
+
+
+def render_c_template(tpl, args):
+    """Render a shaping C template: $1/$2/$a/$b -> generated C expressions."""
+    s = str(tpl)
+    for i, a in enumerate(args):
+        s = s.replace(f"${i + 1}", a).replace(f"${chr(97 + i)}", a)
+    # named parameters ($x, $lhs, $rhs) come from the pattern itself
+    return s
 
 
 def official_libs():
@@ -1073,10 +1350,19 @@ def lex(src: str, base_dir: str | None = None) -> list[Tok]:
     configure_limits(src)
     src = expand_imports(src, base_dir)
     src, _ = expand_libraries(src, base_dir)
+    # Shaping rules from `set` in the source outrank those from libraries.
+    LIB_STATE["shape"] = merge_shapes(LIB_STATE.get("shape"), source_shapes(src))
     LIB_STATE["macro"].update(source_macros(src))
     configure_limits(src, LIB_STATE.get("set"))
+    src = apply_shape_rules(src)
     src = expand_macros(src)
     src = causal_preprocess(src)
+    # Custom operators must be recognized before any built-in multi-char op.
+    custom_ops = shape_ops()
+    op_sets = {}
+    for o in list(MULTI_OPS) + list(SINGLE_OPS) + custom_ops:
+        op_sets.setdefault(len(o), set()).add(o)
+    op_lens = sorted(op_sets, reverse=True)
     toks: list[Tok] = []
     indents = [0]
     in_block_comment = False
@@ -1197,21 +1483,18 @@ def lex(src: str, base_dir: str | None = None) -> list[Tok]:
                 toks.append(Tok("ID", line[i:j], ln, i + 1))
                 i = j
                 continue
-            three = line[i:i + 3]
-            if three in MULTI_OPS:
-                toks.append(Tok("OP", three, ln, i + 1))
-                i += 3
+            hit = None
+            for L in op_lens:
+                cand = line[i:i + L]
+                if cand in op_sets[L]:
+                    hit = cand
+                    break
+            if hit is not None:
+                toks.append(Tok("OP", hit, ln, i + 1))
+                i += len(hit)
                 continue
-            two = line[i:i + 2]
-            if two in MULTI_OPS:
-                toks.append(Tok("OP", two, ln, i + 1))
-                i += 2
-                continue
-            if ch in SINGLE_OPS:
-                toks.append(Tok("OP", ch, ln, i + 1))
-                i += 1
-                continue
-            die(f"不认识的字符 {ch!r}", ln, i + 1)
+            die(f"不认识的字符 {ch!r}", ln, i + 1,
+                hint="可用 set op \"<符号>\" <优先级> \"<C模板>\" 自定义运算符。")
 
         toks.append(Tok("NEWLINE", "\n", ln, len(line) + 1))
 
@@ -1340,9 +1623,15 @@ class Config:
     macros: dict = field(default_factory=dict)
     chead: list = field(default_factory=list)
     lib_warnings: list = field(default_factory=list)
+    # v0.7: everything `set` can reshape about the language itself
+    shapes: dict = field(default_factory=_new_shapes)
+    dialect: str = ""
 
     def get(self, k, default=None):
         return self.values.get(k, default)
+
+    def shape(self, k):
+        return self.shapes.get(k, {})
 
 
 def _json_from_tokens(toks: list[Tok]):
@@ -1457,7 +1746,17 @@ def apply_set(group: list[Tok], cfg: Config, line_no: int):
     _apply_set_key(cfg, key, value, rest, line_no, False)
 
 
+SHAPE_SET_KEYS = set(SHAPE_KEYS) | {
+    "ops", "rules", "builtins", "ctypes", "casts", "dialect"}
+
+
 def _apply_set_key(cfg: Config, key, value, rest, line_no, from_json):
+    # Shaping keys were consumed by source_shapes() before lexing; don't let
+    # them leak into the settings/constant table (or into `because config`).
+    if key in SHAPE_SET_KEYS:
+        if key == "dialect":
+            cfg.dialect = str(value)
+        return
     if key == "alias":
         if isinstance(value, dict):
             cfg.aliases.update({str(a): str(b) for a, b in value.items()})
@@ -1572,6 +1871,7 @@ def prepare(toks: list[Tok], overrides: dict | None = None) -> tuple[list[Tok], 
     cfg.libs = list(st.get("loaded", []))
     cfg.provides = list(st.get("provides", []))
     cfg.macros = dict(st.get("macro", {}))
+    cfg.shapes = merge_shapes(st.get("shape"))
     if st.get("wants_chead"):
         if cfg.get("unsafe"):
             cfg.chead = list(st.get("chead", []))
@@ -1722,6 +2022,12 @@ class Parser:
         # sep=semi/comma: newlines become pure whitespace, so expressions can
         # span lines and statements end only with the chosen separator.
         self.t = [t for t in toks if t.kind not in LAYOUT] if sep != "auto" else toks
+        # v0.7: `set op` extends the precedence table; shaped unary ops too.
+        self.prec = dict(PREC)
+        self.prec.update({k: int(v["prec"]) for k, v in cfg.shape("op").items()
+                          if v.get("kind", "infix") == "infix"})
+        self.unary_ops = {k: v for k, v in cfg.shape("op").items()
+                          if v.get("kind", "infix") in ("prefix", "unary", "postfix")}
 
     # -- token helpers --
     def pk(self, k=0) -> Tok:
@@ -2305,7 +2611,7 @@ class Parser:
         left = self.unary()
         while True:
             op = self.op()
-            p = PREC.get(op) if op else None
+            p = self.prec.get(op) if op else None
             if p is None or p < minp:
                 break
             self.i += 1
@@ -2319,10 +2625,20 @@ class Parser:
         if t.kind == "OP" and t.val in ("-", "+", "!", "~", "&", "*", "++", "--"):
             self.i += 1
             return ("un", t.val, self.unary())
+        if t.kind == "OP" and t.val in self.unary_ops and \
+                self.unary_ops[t.val].get("kind") in ("prefix", "unary"):
+            self.i += 1
+            return ("shun", t.val, self.unary())
         if t.kind == "ID" and self.canon(t.val) == "not":
             self.i += 1
             return ("un", "!", self.unary())
-        return self.postfix()
+        e = self.postfix()
+        if self.pk().kind == "OP" and self.pk().val in self.unary_ops and \
+                self.unary_ops[self.pk().val].get("kind") == "postfix":
+            op = self.pk().val
+            self.i += 1
+            return ("shun", op, e)
+        return e
 
     def postfix(self):
         e = self.primary()
@@ -2593,6 +2909,8 @@ class Codegen:
             self.CT[sname] = "bc_" + sname
         for alias, ct in cfg.typedefs.items():
             self.CT[alias] = ct
+        # v0.7 `set ctype`: user-defined type names become real C types.
+        self.CT.update(cfg.shape("ctype"))
         self._signatures()
         self._collect_lambdas()
         self._collect_globals()
@@ -2784,6 +3102,9 @@ class Codegen:
             if op == "-" and t == "BBig":
                 return "BBig"
             return t
+        if k == "shun":
+            d = self.cfg.shape("op").get(e[1], {})
+            return self.CT.get(d.get("ret", ""), d.get("ret", "")) or self.infer(e[2], extra)
         if k == "method":
             obj, fname, args = e[1], e[2], e[3]
             if fname in BUILTIN_RET or fname in self.funcs:
@@ -2801,6 +3122,9 @@ class Codegen:
                     if name == "big":
                         return "BBig"
                 return BUILTIN_RET[name]
+            shaped = self.shaped_builtin(name)
+            if shaped:
+                return shaped[1]["ret"]
             if name in self.funcs:
                 return self.funcs[name]["ret"]
             return "int64_t"
@@ -3306,6 +3630,9 @@ class Codegen:
             if op == "*":
                 return f"(*{a})"
             return f"({op}{a})"
+        if k == "shun":
+            d = self.cfg.shape("op").get(e[1], {})
+            return render_c_template(d.get("c", "($1)"), [self.gen_expr(e[2])])
         if k == "post":
             return f"({self.gen_expr(e[2])}{e[1]})"
         if k == "assign":
@@ -3372,9 +3699,22 @@ class Codegen:
             return f"bc_big_parse({x})"
         return f"bc_big_i((int64_t)({x}))"
 
+    def cast_template(self, direction, t):
+        """`set cast "str>num" "..."`: exact type first, then a `*>num` wildcard.
+
+        Keys are stored lower-cased by add_shape, so look up both the exact
+        spelling and its lower-cased form (type names like `BStr` are mixed)."""
+        casts = self.cfg.shape("cast")
+        exact = f"{t}>{direction}"
+        return (casts.get(exact) or casts.get(exact.lower())
+                or casts.get("*>num" if direction == "num" else "*>str"))
+
     def as_num(self, e, t=None):
         t = t or self.infer(e)
         x = self.gen_expr(e)
+        tpl = self.cast_template("num", t)
+        if tpl:
+            return render_c_template(tpl, [x])
         if t == "BBig":
             return f"bc_big_to_i({x})"
         if t == "BVal":
@@ -3386,6 +3726,9 @@ class Codegen:
     def as_bstr(self, e, t=None):
         t = t or self.infer(e)
         x = self.gen_expr(e)
+        tpl = self.cast_template("str", t)
+        if tpl:
+            return render_c_template(tpl, [x])
         if t == "BVal":
             return f"bc_val_str({x})"
         if t == "BBig":
@@ -3449,6 +3792,15 @@ class Codegen:
     def gen_bin(self, e):
         op, a, b = e[1], e[2], e[3]
         ta, tb = self.infer(a), self.infer(b)
+        # v0.7: a shaped operator owns its C template; everything else falls
+        # through to the built-in semantics below.
+        shaped = self.cfg.shape("op").get(op)
+        if shaped and shaped.get("kind", "infix") == "infix" and shaped.get("c"):
+            A, B = self.gen_expr(a), self.gen_expr(b)
+            tpl = shaped["c"]
+            for k, t in (("lhs", ta), ("rhs", tb)):
+                tpl = tpl.replace("$" + k + "_type", t)
+            return f"({render_c_template(tpl, [A, B])})"
         if op == "in":
             if tb == "BMap":
                 return f"bc_map_has({self.gen_expr(b)}, {self.as_bval(a)})"
@@ -3501,6 +3853,17 @@ class Codegen:
         cop = {"and": "&&", "or": "||"}.get(op, op)
         return f"({self.gen_expr(a)} {cop} {self.gen_expr(b)})"
 
+    def shaped_builtin(self, name):
+        """Resolve `avg(1,2)` against `set builtin "avg($x,$y)" ...`."""
+        if not name:
+            return None
+        for pat, d in self.cfg.shape("builtin").items():
+            m = re.fullmatch(r"\s*([\w\u4e00-\u9fff]+)\s*\(([^)]*)\)\s*", str(pat))
+            if m and m.group(1) == name:
+                params = [p.strip().lstrip("$") for p in m.group(2).split(",") if p.strip()]
+                return params, d
+        return None
+
     def to_str(self, e, t):
         x = self.gen_expr(e)
         if t == "BVal":
@@ -3517,6 +3880,13 @@ class Codegen:
         T = [self.infer(x) for x in args]
         if name in BUILTIN_RET:
             return self.builtin(name, args, A, T)
+        shaped = self.shaped_builtin(name)
+        if shaped:
+            params, d = shaped
+            tpl = d.get("c", "0")
+            for i, p in enumerate(params):
+                tpl = tpl.replace("$" + p, A[i] if i < len(A) else "0")
+            return f"({render_c_template(tpl, A)})"
         if name in self.cfg.structs:
             fields = self.cfg.structs[name]
             init = ", ".join(f".{f} = {A[i] if i < len(A) else '0'}"
@@ -3858,6 +4228,13 @@ SETTING_DOCS = {
     "define": "set define <名> <值>：只加编译期常量，不改配置",
     "const": "set const {…json…}：批量编译期常量",
     "macro": "set macro {…json…} 或 set macro \"f($x)\" \"…\"：源码级宏",
+    # v0.7: shaping layer
+    "op": "set op \"<符号>\" <优先级> \"<C模板>\"：自定义运算符",
+    "rule": "set rule \"<形态 $1>\" \"<改写 $1>\"：自定义语句形态",
+    "builtin": "set builtin \"f($x)\" \"<C模板>\"：自定义内置函数",
+    "ctype": "set ctype <名字> <C类型>：自定义类型名",
+    "cast": "set cast \"str>num\" \"<C模板>\"：自定义类型转换",
+    "dialect": "给这套塑形规则起个名字（because config 可导出成库）",
 }
 
 KEYWORDS = sorted(CANON_STRICT | {"set", "sit", "in", "in::->"})
@@ -3898,6 +4275,13 @@ def config_json(src, filename="main.bc"):
     The result can be imported verbatim with `in::-> "settings.json"`."""
     cfg = current_config(src, filename)
     vals = {str(k): v for k, v in cfg.values.items()}
+    # v0.7: a dialect is just a JSON library. `because config -o d.json` then
+    # `in::-> "d.json"` round-trips every shaping rule verbatim.
+    shapes = {k: v for k, v in cfg.shapes.items() if v}
+    if shapes:
+        vals["shape"] = shapes
+    if cfg.dialect:
+        vals["dialect"] = cfg.dialect
     text = json.dumps(vals, ensure_ascii=False, indent=2, sort_keys=True, default=str)
     return text, cfg
 
@@ -3967,6 +4351,12 @@ def completions(src, line, col):
             cands.append({"label": p, "kind": "function", "detail": "in::-> 库提供", "insert": p})
         for p in getattr(cfg, "macros", {}):
             cands.append({"label": p, "kind": "macro", "detail": "源码级宏", "insert": p})
+        for p in cfg.shape("op"):
+            cands.append({"label": p, "kind": "operator", "detail": "set op 自定义运算符", "insert": p})
+        for p in cfg.shape("builtin"):
+            cands.append({"label": p, "kind": "function", "detail": "set builtin 自定义内置", "insert": p})
+        for p in cfg.shape("ctype"):
+            cands.append({"label": p, "kind": "type", "detail": "set ctype 自定义类型", "insert": p})
         ids = set(re.findall(r"\b(?:fn|let|var)\s+([A-Za-z_一-龥][A-Za-z0-9_一-龥]*)", src))
         ids |= set(re.findall(r"\bfn\s+([A-Za-z_一-龥][A-Za-z0-9_一-龥]*)", src))
         for i in sorted(ids):
@@ -4070,7 +4460,12 @@ class EditorHandler(http.server.BaseHTTPRequestHandler):
                                "causal": list(CAUSAL_ALL),
                                "pocoment": ["off", "auto", "on"],
                                "libs": [x["name"] for x in official_libs()],
+                               "shape_keys": list(SHAPE_KEYS),
                                "runtime": RUNTIME_DIR})
+        if path == "/api/shape":
+            text, cfg = config_json("")
+            return self._json({"shapes": cfg.shapes, "keywords": list(SHAPE_KEYS),
+                               "version": VERSION})
         if path == "/api/libs":
             return self._json({"libraries": official_libs(), "version": VERSION,
                                "sources": ["local", "official", "network"]})
@@ -4125,12 +4520,16 @@ class EditorHandler(http.server.BaseHTTPRequestHandler):
                                    "pocoment": pocoment_mode(src)})
             except Exception as e:
                 return self._json({"error": str(e)}, 400)
+        if p == "/api/shape":
+            text, cfg = config_json(src, filename)
+            return self._json({"ok": True, "shapes": cfg.shapes, "dialect": cfg.dialect,
+                               "json": json.dumps(cfg.shapes, ensure_ascii=False, indent=2)})
         if p == "/api/config":
             try:
                 text, cfg = config_json(src, filename)
                 return self._json({"ok": True, "config": json.loads(text), "json": text,
                                    "libs": cfg.libs, "provides": cfg.provides,
-                                   "warnings": cfg.lib_warnings})
+                                   "shapes": cfg.shapes, "warnings": cfg.lib_warnings})
             except BcError as e:
                 return self._json({"ok": False, "diagnostics": [d.as_dict() for d in e.diagnostics]})
         return self._json({"error": "unknown api"}, 404)
@@ -4215,7 +4614,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="because", description=f"Because compiler {VERSION}")
     ap.add_argument("command", nargs="?", default="ui",
                     choices=["build", "run", "emit", "check", "settings", "version",
-                             "ui", "editor", "menu", "config", "libs", "lib"])
+                             "ui", "editor", "menu", "config", "libs", "lib", "shape"])
     ap.add_argument("--no-open", action="store_true", help="启动编辑器但不自动打开浏览器")
     ap.add_argument("--port", type=int, default=7788)
     ap.add_argument("file", nargs="?")
@@ -4241,6 +4640,44 @@ def main(argv=None):
         print("\n任意其它键都会成为编译期常量，用 @key 读取。")
         print("特殊：set alias <规范词> <你的词>  可以改关键字。")
         print("批量：set {\"mode\": \"core\", \"opt\": 3}（set 本身就是 JSON）")
+        print("\n塑形（set 定义语言本身）：")
+        for k in SHAPE_KEYS:
+            print(f"  set {k:<9} {SETTING_DOCS.get(k, '')}")
+        print("  用 because shape <file.bc> 查看某份代码把语言塑成了什么样。")
+        return 0
+    if a.command == "shape":
+        src = ""
+        if a.file:
+            try:
+                src = open(a.file, encoding="utf-8").read()
+            except OSError as e:
+                print(f"[because] 找不到文件: {e}", file=sys.stderr)
+                return 1
+        else:
+            print("Because 塑形层：set 定义语言本身（词法 / 语法 / 类型 / 生成 / 分发）\n")
+            for k in SHAPE_KEYS:
+                print(f"  {k:<10} {SETTING_DOCS.get(k, '')}")
+            print("\n用法: because shape <file.bc>  查看该文件生效的塑形规则")
+            return 0
+        try:
+            cfg = current_config(src, a.file)
+        except BcError as e:
+            print(str(e), file=sys.stderr)
+            return 1
+        print(f"# {a.file} 的塑形规则" + (f"  [{cfg.dialect}]" if cfg.dialect else ""))
+        any_ = False
+        for k in SHAPE_KEYS:
+            d = cfg.shape(k)
+            if not d:
+                continue
+            any_ = True
+            print(f"\n[{k}]")
+            for key, val in d.items():
+                print(f"  {key:<26} {val}")
+        if not any_:
+            print("\n  （无塑形规则，使用语言原生形状）")
+        if cfg.libs:
+            print("\n来自库: " + ", ".join(x["name"] for x in cfg.libs))
         return 0
     if a.command == "libs":
         print(f"Because 官方库（in::-> \"<名称>\" 导入）：\n")

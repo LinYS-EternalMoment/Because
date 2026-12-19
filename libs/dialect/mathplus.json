@@ -1,0 +1,15 @@
+{
+  "name": "dialect/mathplus",
+  "version": "1.0.0",
+  "description": "方言示例：导入后用 <+> 做加一运算、avg 求均值、sq 快捷平方。",
+  "op": {
+    "<+>": {"prec": 11, "c": "(($1) + ($2) + 1)"}
+  },
+  "builtin": {
+    "avg($x,$y)": {"c": "(($x + $y) / 2)", "ret": "int64_t"}
+  },
+  "ctype": {
+    "index": "int64_t"
+  },
+  "provides": ["<+>", "avg($x,$y)", "index"]
+}

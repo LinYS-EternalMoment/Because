@@ -674,6 +674,7 @@
     { icon: 'copy', label: '复制当前行', hint: '在下方插入副本', keys: ['Ctrl', 'D'], run: () => duplicateLine() },
     { icon: 'trash', label: '清空输出', hint: '清空输出面板', keys: [], run: () => out('') },
     { icon: 'sparkles', label: '展开 pocoment 关联', hint: '把标志语句 / .* 展开成完整 Because', keys: ['Ctrl', 'Shift', 'E'], run: () => expandPocoment() },
+    { icon: 'sparkles', label: '查看语言形状', hint: '列出当前代码生效的 op/rule/builtin/ctype/cast 塑形规则', keys: [], run: () => viewShape() },
   ];
   function renderCmd(q) {
     const needle = (q || '').toLowerCase().trim();
@@ -730,6 +731,37 @@
       refresh(); scheduleCheck(); markDirty();
       toast('pocoment 已展开（' + r.pocoment + '）', 'ok');
     } catch (e) { toast('展开失败：' + e.message, 'warn'); }
+  }
+  async function viewShape() {
+    if (!await ensureOnline()) { toast('未连接编译器服务', 'warn'); return; }
+    try {
+      const r = await api('/api/shape', { code: ta.value });
+      const shapes = r.shapes || {};
+      const keys = ['op', 'rule', 'builtin', 'ctype', 'cast'];
+      let html = `<div class="welcome" data-slot="card"><div class="welcome-hd">
+        <div class="welcome-mark"><svg class="icon"><use href="#i-sparkles"></use></svg></div>
+        <div><div style="font-weight:600">语言形状${r.dialect ? ' · ' + esc(r.dialect) : ''}</div>
+        <div style="opacity:.7;font-size:12px">set 在五层上重塑了语言；原生写法始终可用</div></div></div>`;
+      let any = false;
+      for (const k of keys) {
+        const d = shapes[k] || {};
+        const names = Object.keys(d);
+        if (!names.length) continue;
+        any = true;
+        html += `<div style="margin:10px 0 4px;font-weight:600;color:hsl(var(--primary))">[${k}]</div>`;
+        for (const n of names) {
+          const v = d[n];
+          const shown = typeof v === 'object' ? JSON.stringify(v) : String(v);
+          html += `<div style="font-family:var(--font-mono);font-size:12px;padding:2px 0;overflow-wrap:anywhere">
+            <span style="opacity:.8">${esc(n)}</span> <span style="opacity:.4">→</span> ${esc(shown)}</div>`;
+        }
+      }
+      if (!any) html += `<div style="opacity:.7;padding:8px 0">当前代码没有塑形规则，使用语言原生形状。</div>`;
+      html += `<div style="margin-top:12px;opacity:.6;font-size:11px">可用 because config 导出方言 JSON，再用 in::-> 导入传播</div></div>`;
+      setTab('output');
+      out(html);
+      toast('已显示语言形状', 'ok');
+    } catch (e) { toast('查看形状失败：' + e.message, 'warn'); }
   }
   async function copyC() {
     const text = $('c-code').textContent;
