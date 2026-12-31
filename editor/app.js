@@ -36,7 +36,7 @@
   };
 
   const KW = new Set(), BUILTIN = new Set(), TYPES = new Set(), SETTINGS = new Set();
-  const START_HINT = '双击 because.exe，或运行 because.exe ui';
+  const START_HINT = '运行 because.exe ui 启动服务';
   const CLOSE = { '(': ')', '[': ']', '{': '}', '"': '"', "'": "'", '`': '`' };
 
   /* ---------------- utilities ---------------- */
@@ -52,6 +52,54 @@
     el.innerHTML = `<span class="tico"><svg class="icon"><use href="#i-${ico}"></use></svg></span><span>${esc(msg)}</span>`;
     box.appendChild(el);
     setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 220); }, 2600);
+  }
+
+  /* ---------------- trigger-based hints (minimal UI) ----------------
+     Hints are never permanent: they appear on pointer hover (short delay)
+     or immediately on mouse-down, and vanish on leave / after a while.   */
+  let tipTimer = 0, tipHideTimer = 0, tipAnchor = null;
+  function showTip(anchor) {
+    const el = $('tip'), text = anchor && anchor.getAttribute('data-tip');
+    if (!text) return;
+    el.textContent = text;
+    el.hidden = false;
+    const r = anchor.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight;
+    let left = r.left + r.width / 2 - w / 2;
+    left = Math.max(8, Math.min(left, window.innerWidth - w - 8));
+    let top = r.bottom + 9;
+    if (top + h > window.innerHeight - 8) top = r.top - h - 9;
+    el.style.left = left + 'px';
+    el.style.top = Math.max(8, top) + 'px';
+    tipAnchor = anchor;
+    clearTimeout(tipHideTimer);
+    tipHideTimer = setTimeout(hideTip, 2400);
+  }
+  function hideTip() {
+    $('tip').hidden = true; tipAnchor = null;
+    clearTimeout(tipTimer); clearTimeout(tipHideTimer);
+  }
+  function tipOf(node) {
+    return node && node.closest ? node.closest('[data-tip]') : null;
+  }
+  function bindTips() {
+    document.addEventListener('mouseover', e => {
+      const el = tipOf(e.target);
+      clearTimeout(tipTimer);
+      if (!el) { if (tipAnchor) hideTip(); return; }
+      if (el === tipAnchor) return;
+      tipTimer = setTimeout(() => showTip(el), 420);
+    });
+    document.addEventListener('mousedown', e => {
+      const el = tipOf(e.target);
+      clearTimeout(tipTimer);
+      if (el) showTip(el); else if (tipAnchor) hideTip();
+    }, true);
+    document.addEventListener('mouseout', e => {
+      if (tipAnchor && tipOf(e.target) === tipAnchor && tipOf(e.relatedTarget) !== tipAnchor) hideTip();
+    });
+    document.addEventListener('keydown', hideTip, true);
+    document.addEventListener('scroll', hideTip, true);
+    window.addEventListener('blur', hideTip);
   }
 
   /* ---------------- history (undo / redo) ---------------- */
@@ -84,12 +132,10 @@
   function undo() {
     if (HIST.idx <= 0) return;
     HIST.idx--; histRestore(HIST.stack[HIST.idx]);
-    toast('撤销', ''); 
   }
   function redo() {
     if (HIST.idx >= HIST.stack.length - 1) return;
     HIST.idx++; histRestore(HIST.stack[HIST.idx]);
-    toast('重做', '');
   }
   /* Single editing gateway: every programmatic edit goes through here so the
      undo stack stays coherent. `selA`/`selB` set the final caret. */
@@ -266,7 +312,7 @@
     for (let i = 1; i <= n; i++) {
       const cls = dg.get(i) || (i === p ? 'cur' : '');
       const fr = foldRanges.find(f => f.start === i);
-      const arrow = fr ? `<span class="fold-arrow ${folded.has(i) ? 'closed' : ''}" data-fold="${i}" title="折叠 / 展开 (点击)">${folded.has(i) ? '▸' : '▾'}</span>` : '';
+      const arrow = fr ? `<span class="fold-arrow ${folded.has(i) ? 'closed' : ''}" data-fold="${i}" data-tip="折叠 / 展开">${folded.has(i) ? '▸' : '▾'}</span>` : '';
       s += `<div class="gline ${cls}">${arrow}${i}</div>`;
     }
     gutter.innerHTML = s;
@@ -432,8 +478,8 @@
       const top = PAD_TOP + (fr.start) * LINE_H - ta.scrollTop;
       const height = Math.max(0, (fr.end - fr.start - 1) * LINE_H);
       if (height > 0 && top < ta.clientHeight && top + height > 0) {
-        fs += `<div class="fold-cover" style="top:${top}px;height:${height}px" data-fold="${start}" title="点击展开">
-                <span>⋯ ${fr.end - fr.start - 1} 行已折叠</span></div>`;
+        fs += `<div class="fold-cover" style="top:${top}px;height:${height}px" data-fold="${start}">
+                <span>⋯ ${fr.end - fr.start - 1} 行</span></div>`;
       }
     });
     fl.innerHTML = fs;
@@ -474,19 +520,7 @@
   }
   const WELCOME = `<div class="welcome" data-slot="card">
     <div class="welcome-hd"><div class="welcome-mark"><svg class="icon"><use href="#i-zap"></use></svg></div>
-      <div><div class="welcome-title">准备好写 Because 了</div>
-      <div class="welcome-sub">写点代码，然后运行它 —— 直接编译成原生机器码</div></div></div>
-    <div class="welcome-grid">
-      <div class="wcell"><kbd>Ctrl+Enter</kbd> 编译并运行</div>
-      <div class="wcell"><kbd>Tab</kbd> 自动补全</div>
-      <div class="wcell"><kbd>F7</kbd> 检查代码</div>
-      <div class="wcell"><kbd>Ctrl+K</kbd> 命令面板</div>
-      <div class="wcell"><kbd>Ctrl+F</kbd> 查找</div>
-      <div class="wcell"><kbd>Ctrl+S</kbd> 保存 .bc</div>
-      <div class="wcell"><kbd>.*</kbd> 自动关联补全</div>
-      <div class="wcell"><kbd>Ctrl+Shift+E</kbd> 展开简写</div>
-    </div>
-    <div class="welcome-foot">改动会实时检查；错误、警告、提示在「问题」面板分色显示。<br>「生成的 C」可以查看编译器实际产出的 C 源码。<br>写 <code>set pocoment</code> 开启简写：标志性语句与 <code>.*</code> 会自动关联成完整因果语句。</div>
+      <div class="welcome-title">写点代码，然后运行它</div></div>
   </div>`;
   function out(html) { $('view-output').innerHTML = html || WELCOME; }
   function appendOut(text, cls) {
@@ -528,7 +562,7 @@
         </div>
         <div class="diag-msg">${esc(d.message)}</div>
         ${d.frame ? `<div class="diag-frame">${esc(d.frame)}\n${caretHtml}</div>` : ''}
-        ${d.hint ? `<div class="diag-hint">提示：${esc(d.hint)}</div>` : ''}
+        ${d.hint ? `<div class="diag-hint">${esc(d.hint)}</div>` : ''}
       </div>`;
     }).join('');
     $('view-problems').innerHTML = html;
@@ -606,8 +640,8 @@
   }
   function showRunHistory() {
     setTab('output');
-    if (!runHistory.length) { out('<div class="welcome"><div class="welcome-sub">还没有运行记录。</div></div>'); return; }
-    let html = '<div class="welcome"><div class="welcome-title">运行历史</div><div class="welcome-sub">最近 ' + runHistory.length + ' 次运行</div>';
+    if (!runHistory.length) { out('<div class="welcome"><div class="welcome-title">还没有运行记录</div></div>'); return; }
+    let html = '<div class="welcome"><div class="welcome-title">运行历史</div>';
     runHistory.forEach((h, i) => {
       html += `<div class="hist-item" data-i="${i}"><span class="hist-dot ${h.ok ? 'ok' : 'err'}"></span>
         <span class="hist-time">${esc(h.time)}</span><span class="hist-name">${esc(h.name)}</span>
@@ -659,8 +693,7 @@
     return true;
   }
   function drawPopup() {
-    popup.innerHTML = '<div class="chead">Tab 接受 · ↑↓ 选择 · Esc 关闭</div>' +
-      items.map((it, i) => `<div class="citem ${i === sel ? 'sel' : ''}" data-i="${i}">
+    popup.innerHTML = items.map((it, i) => `<div class="citem ${i === sel ? 'sel' : ''}" data-i="${i}">
         <span class="ckind ${it.kind}"></span>
         <span class="clabel">${esc(it.label)}</span>
         <span class="cdetail">${esc(['setting', 'value', 'assoc', 'causal'].includes(it.kind) ? (it.detail || it.kind) : it.kind)}</span>
@@ -726,7 +759,6 @@
       ta.setSelectionRange(from + caretZero, from + caretZero);
     }
     refresh(); hidePopup();
-    toast('展开片段：' + word, 'ok');
     return true;
   }
   function selectNextMatch() {
@@ -845,8 +877,8 @@
                             `<span class="ft-name">${esc(d.name)}</span>`;
       const dot = isActive ? `<span id="ft-dot" class="ft-dot ${d.dirty ? 'dirty' : ''} active-doc"></span>` :
                              `<span class="ft-dot ${d.dirty ? 'dirty' : ''}"></span>`;
-      return `<div class="filetab ${isActive ? 'active' : ''}" data-slot="file-tab" data-i="${i}" title="${esc(d.name)}">
-        ${dot}${nm}<span class="ft-close" data-close="${i}" title="关闭 (Ctrl+W)"><svg class="icon sm"><use href="#i-x"></use></svg></span></div>`;
+      return `<div class="filetab ${isActive ? 'active' : ''}" data-slot="file-tab" data-i="${i}">
+        ${dot}${nm}<span class="ft-close" data-close="${i}" data-tip="关闭文件"><svg class="icon sm"><use href="#i-x"></use></svg></span></div>`;
     }).join('');
     strip.querySelectorAll('.filetab').forEach(el => {
       el.addEventListener('click', e => {
@@ -982,7 +1014,7 @@
       return;
     }
     box.innerHTML = syms.map(s =>
-      `<div class="outline-item k-${s.kind}" data-line="${s.line}" title="转到第 ${s.line} 行">
+      `<div class="outline-item k-${s.kind}" data-line="${s.line}">
          <span class="okind">${icons[s.kind] || '·'}</span>
          <span class="oname">${esc(s.name)}</span>
          <span class="oline">:${s.line}</span></div>`).join('');
@@ -1030,7 +1062,7 @@
     sp.addEventListener('dblclick', () => {
       split.style.removeProperty('--panel-w');
       store('bc-panel-w', '');
-      toast('面板宽度已重置'); refresh();
+      refresh();
     });
   }
   function bindDrop() {
@@ -1152,7 +1184,6 @@
     const app = $('app');
     const on = app.classList.toggle('zen');
     $('btn-zen').innerHTML = `<svg class="icon"><use href="#i-${on ? 'minimize' : 'maximize'}"></use></svg>`;
-    toast(on ? '已进入专注模式（F11 退出）' : '已退出专注模式');
     setTimeout(refresh, 60);
   }
   async function expandPocoment() {
@@ -1173,8 +1204,7 @@
       const keys = ['op', 'rule', 'builtin', 'ctype', 'cast'];
       let html = `<div class="welcome" data-slot="card"><div class="welcome-hd">
         <div class="welcome-mark"><svg class="icon"><use href="#i-sparkles"></use></svg></div>
-        <div><div style="font-weight:600">语言形状${r.dialect ? ' · ' + esc(r.dialect) : ''}</div>
-        <div style="opacity:.7;font-size:12px">set 在五层上重塑了语言；原生写法始终可用</div></div></div>`;
+        <div class="welcome-title">语言形状${r.dialect ? ' · ' + esc(r.dialect) : ''}</div></div></div>`;
       let any = false;
       for (const k of keys) {
         const d = shapes[k] || {};
@@ -1185,15 +1215,14 @@
         for (const n of names) {
           const v = d[n];
           const shown = typeof v === 'object' ? JSON.stringify(v) : String(v);
-          html += `<div style="font-family:var(--font-mono);font-size:12px;padding:2px 0;overflow-wrap:anywhere">
+          html += `<div style="font-family:var(--font-mono);font-size:13px;padding:2px 0;overflow-wrap:anywhere">
             <span style="opacity:.8">${esc(n)}</span> <span style="opacity:.4">→</span> ${esc(shown)}</div>`;
         }
       }
       if (!any) html += `<div style="opacity:.7;padding:8px 0">当前代码没有塑形规则，使用语言原生形状。</div>`;
-      html += `<div style="margin-top:12px;opacity:.6;font-size:11px">可用 because config 导出方言 JSON，再用 in::-> 导入传播</div></div>`;
+      html += '</div>';
       setTab('output');
       out(html);
-      toast('已显示语言形状', 'ok');
     } catch (e) { toast('查看形状失败：' + e.message, 'warn'); }
   }
   async function copyC() {
@@ -1350,7 +1379,6 @@
     document.documentElement.dataset.theme = next;
     store('bc-theme', next);
     setTimeout(metrics, 30);
-    toast(next === 'dark' ? '已切换到深色主题' : '已切换到浅色主题');
   });
   $('examples').addEventListener('change', async e => {
     const name = e.target.value;
@@ -1386,7 +1414,7 @@
     const pw = load('bc-panel-w');
     if (pw && $('split').getBoundingClientRect().width > 900) $('split').style.setProperty('--panel-w', pw);
     setCollapsed(load('bc-panel-collapsed') === '1');
-    bindSplitter(); bindDrop(); renderC('');
+    bindSplitter(); bindDrop(); bindTips(); renderC('');
     out('');
     if (await connect()) await bootMetadata();
     else appendOut('未连接编译器服务 — ' + START_HINT, 'err');

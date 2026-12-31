@@ -51,39 +51,39 @@
 <div class="app" id="app">
 
   <header class="toolbar" data-slot="toolbar">
-    <div class="brand">
+    <div class="brand" data-tip="Because 0.8">
       <span class="logo"><svg class="icon"><use href="#i-brand"></use></svg></span>
       <span class="name">Because</span>
-      <span class="ver" id="ver" data-slot="badge">0.5</span>
+      <span class="ver" id="ver" data-slot="badge" hidden>0.8</span>
     </div>
 
     <div class="toolbar-center">
       <div class="select-wrap">
         <span class="sel-ico"><svg class="icon sm"><use href="#i-files"></use></svg></span>
-        <select id="examples" data-slot="select" title="打开示例"></select>
+        <select id="examples" data-slot="select" data-tip="打开示例"></select>
         <span class="sel-chev"><svg class="icon sm"><use href="#i-chevron-down"></use></svg></span>
       </div>
-      <nav class="crumb" id="crumb" data-slot="breadcrumb" aria-label="面包屑"><span class="crumb-seg">工作区</span><span class="crumb-sep">/</span><span class="crumb-seg" id="crumb-file">main.bc</span><span class="crumb-sep">/</span><span class="crumb-seg cur" id="crumb-symbol">—</span></nav>
+      <nav class="crumb" id="crumb" data-slot="breadcrumb" aria-label="面包屑"><span class="crumb-seg" id="crumb-file">main.bc</span><span class="crumb-seg cur" id="crumb-symbol"></span></nav>
     </div>
 
     <div class="actions">
-      <button class="btn ghost" data-slot="button" data-variant="ghost" id="btn-check" title="检查代码 (F7)"><svg class="icon"><use href="#i-check"></use></svg> 检查</button>
-      <button class="btn ghost" data-slot="button" data-variant="ghost" id="btn-c" title="查看生成的 C"><svg class="icon"><use href="#i-code"></use></svg> C 源码</button>
-      <button class="btn primary" data-slot="button" data-variant="default" id="btn-run" title="编译并运行 (Ctrl+Enter)"><svg class="icon"><use href="#i-play"></use></svg><span class="run-label">运行</span></button>
+      <button class="btn ghost" data-slot="button" data-variant="ghost" id="btn-check" data-tip="检查代码 · F7"><svg class="icon"><use href="#i-check"></use></svg> 检查</button>
+      <button class="btn ghost" data-slot="button" data-variant="ghost" id="btn-c" data-tip="查看生成的 C"><svg class="icon"><use href="#i-code"></use></svg> C 源码</button>
+      <button class="btn primary" data-slot="button" data-variant="default" id="btn-run" data-tip="编译并运行 · Ctrl+Enter"><svg class="icon"><use href="#i-play"></use></svg><span class="run-label">运行</span></button>
       <span class="act-sep" data-slot="separator"></span>
-      <button class="btn icon" data-slot="button" data-variant="icon" id="btn-goto" title="转到行 (Ctrl+G)"><svg class="icon"><use href="#i-hash"></use></svg></button>
-      <button class="btn icon" data-slot="button" data-variant="icon" id="btn-outline" title="符号大纲 (Ctrl+Shift+O)"><svg class="icon"><use href="#i-list"></use></svg></button>
-      <button class="btn icon" data-slot="button" data-variant="icon" id="btn-zen" title="专注模式 (Ctrl+Shift+Z 之外的 F11)"><svg class="icon"><use href="#i-maximize"></use></svg></button>
-      <button class="btn icon" data-slot="button" data-variant="icon" id="btn-panel" title="显示 / 隐藏右侧面板"><svg class="icon"><use href="#i-panel-right"></use></svg></button>
-      <button class="btn icon" data-slot="button" data-variant="icon" id="btn-help" title="快捷键与命令 (Ctrl+K)"><svg class="icon"><use href="#i-circle-help"></use></svg></button>
-      <button class="btn icon" data-slot="button" data-variant="icon" id="btn-theme" title="切换主题"><svg class="icon"><use href="#i-sun-moon"></use></svg></button>
+      <button class="btn icon" data-slot="button" data-variant="icon" id="btn-goto" data-tip="转到行 · Ctrl+G"><svg class="icon"><use href="#i-hash"></use></svg></button>
+      <button class="btn icon" data-slot="button" data-variant="icon" id="btn-outline" data-tip="符号大纲 · Ctrl+Shift+O"><svg class="icon"><use href="#i-list"></use></svg></button>
+      <button class="btn icon" data-slot="button" data-variant="icon" id="btn-zen" data-tip="专注模式 · F11"><svg class="icon"><use href="#i-maximize"></use></svg></button>
+      <button class="btn icon" data-slot="button" data-variant="icon" id="btn-panel" data-tip="显示 / 隐藏面板"><svg class="icon"><use href="#i-panel-right"></use></svg></button>
+      <button class="btn icon" data-slot="button" data-variant="icon" id="btn-help" data-tip="命令面板 · Ctrl+K"><svg class="icon"><use href="#i-circle-help"></use></svg></button>
+      <button class="btn icon" data-slot="button" data-variant="icon" id="btn-theme" data-tip="切换深色 / 浅色"><svg class="icon"><use href="#i-sun-moon"></use></svg></button>
     </div>
   </header>
 
   <div class="conn-banner" data-slot="alert" id="conn-banner" hidden>
     <span class="conn-dot"></span>
     <span id="conn-msg">未连接编译器服务</span>
-    <span class="conn-tip">双击 <code>because.exe</code>，或运行 <code>because.exe ui</code></span>
+    <span class="conn-tip">运行 <code>because.exe ui</code> 启动服务</span>
     <button class="btn ghost small" data-slot="button" data-variant="ghost" id="btn-retry">重试</button>
   </div>
 
@@ -91,14 +91,14 @@
     <section class="editor-pane" id="editor-pane">
       <div class="filebar" data-slot="file-bar">
         <div class="tabs-strip" id="tabs-strip" data-slot="tabs-list"></div>
-        <button class="newtab" id="btn-newtab" data-slot="button" data-variant="icon" title="新建文件 (Ctrl+N)"><svg class="icon sm"><use href="#i-plus"></use></svg></button>
+        <button class="newtab" id="btn-newtab" data-slot="button" data-variant="icon" data-tip="新建文件 · Ctrl+N"><svg class="icon sm"><use href="#i-plus"></use></svg></button>
         <div class="filebar-right">
-          <span class="fb-meta" id="fb-lines">0 行</span>
-          <span class="fb-div" data-slot="separator"></span>
-          <button class="btn icon tiny" data-slot="button" data-variant="icon" id="btn-font-sm" title="缩小字号 (Ctrl+-)"><svg class="icon sm"><use href="#i-minus"></use></svg></button>
-          <span class="fb-zoom" id="fb-zoom">100%</span>
-          <button class="btn icon tiny" data-slot="button" data-variant="icon" id="btn-font-lg" title="放大字号 (Ctrl+=)"><svg class="icon sm"><use href="#i-plus"></use></svg></button>
-          <button class="btn icon tiny" data-slot="button" data-variant="icon" id="btn-find" title="查找 (Ctrl+F)"><svg class="icon sm"><use href="#i-search"></use></svg></button>
+          <span class="fb-meta" id="fb-lines" hidden>0 行</span>
+          <span class="fb-div" data-slot="separator" hidden></span>
+          <button class="btn icon tiny" data-slot="button" data-variant="icon" id="btn-font-sm" data-tip="缩小字号"><svg class="icon sm"><use href="#i-minus"></use></svg></button>
+          <span class="fb-zoom" id="fb-zoom" hidden>100%</span>
+          <button class="btn icon tiny" data-slot="button" data-variant="icon" id="btn-font-lg" data-tip="放大字号"><svg class="icon sm"><use href="#i-plus"></use></svg></button>
+          <button class="btn icon tiny" data-slot="button" data-variant="icon" id="btn-find" data-tip="查找 · Ctrl+F"><svg class="icon sm"><use href="#i-search"></use></svg></button>
         </div>
       </div>
 
@@ -117,24 +117,24 @@
             <span class="find-ico"><svg class="icon sm"><use href="#i-search"></use></svg></span>
             <input id="find-input" data-slot="input" type="text" placeholder="查找…" autocomplete="off" spellcheck="false">
             <span class="find-count" id="find-count">0 / 0</span>
-            <button class="btn icon tiny" data-slot="button" data-variant="icon" id="find-case" title="区分大小写"><svg class="icon sm"><use href="#i-case"></use></svg></button>
-            <button class="btn icon tiny" data-slot="button" data-variant="icon" id="find-prev" title="上一个 (Shift+Enter)"><svg class="icon sm"><use href="#i-chevron-up"></use></svg></button>
-            <button class="btn icon tiny" data-slot="button" data-variant="icon" id="find-next" title="下一个 (Enter)"><svg class="icon sm"><use href="#i-chevron-down"></use></svg></button>
-            <button class="btn icon tiny" data-slot="button" data-variant="icon" id="find-replace-toggle" title="替换 (Ctrl+H)"><svg class="icon sm"><use href="#i-replace"></use></svg></button>
-            <button class="btn icon tiny" data-slot="button" data-variant="icon" id="find-close" title="关闭 (Esc)"><svg class="icon sm"><use href="#i-x"></use></svg></button>
+            <button class="btn icon tiny" data-slot="button" data-variant="icon" id="find-case" data-tip="区分大小写"><svg class="icon sm"><use href="#i-case"></use></svg></button>
+            <button class="btn icon tiny" data-slot="button" data-variant="icon" id="find-prev" data-tip="上一个"><svg class="icon sm"><use href="#i-chevron-up"></use></svg></button>
+            <button class="btn icon tiny" data-slot="button" data-variant="icon" id="find-next" data-tip="下一个"><svg class="icon sm"><use href="#i-chevron-down"></use></svg></button>
+            <button class="btn icon tiny" data-slot="button" data-variant="icon" id="find-replace-toggle" data-tip="替换 · Ctrl+H"><svg class="icon sm"><use href="#i-replace"></use></svg></button>
+            <button class="btn icon tiny" data-slot="button" data-variant="icon" id="find-close" data-tip="关闭"><svg class="icon sm"><use href="#i-x"></use></svg></button>
           </div>
           <div class="replace-row" id="replace-row" hidden>
             <span class="find-ico"><svg class="icon sm"><use href="#i-replace"></use></svg></span>
             <input id="replace-input" data-slot="input" type="text" placeholder="替换为…" autocomplete="off" spellcheck="false">
-            <button class="btn ghost tiny" data-slot="button" data-variant="ghost" id="replace-one" title="替换当前 (Ctrl+Shift+1)">替换</button>
-            <button class="btn ghost tiny" data-slot="button" data-variant="ghost" id="replace-all" title="全部替换 (Ctrl+Shift+2)">全部</button>
+            <button class="btn ghost tiny" data-slot="button" data-variant="ghost" id="replace-one" data-tip="替换当前">替换</button>
+            <button class="btn ghost tiny" data-slot="button" data-variant="ghost" id="replace-all" data-tip="全部替换">全部</button>
           </div>
         </div>
         <div class="drop-hint" id="drop-hint" hidden>松开以打开 .bc 文件</div>
       </div>
     </section>
 
-    <div class="splitter" id="splitter" title="拖动调整宽度 · 双击重置"><span></span></div>
+    <div class="splitter" id="splitter" data-tip="拖动调整宽度 · 双击重置"><span></span></div>
 
     <section class="panel" id="panel">
       <div class="tabs" data-slot="tabs-list">
@@ -143,9 +143,9 @@
         <button class="tab" data-slot="tabs-trigger" data-tab="c"><span class="ti"><svg class="icon sm"><use href="#i-code"></use></svg></span>生成的 C</button>
         <button class="tab" data-slot="tabs-trigger" data-tab="outline"><span class="ti"><svg class="icon sm"><use href="#i-list"></use></svg></span>大纲</button>
         <span class="tabs-right">
-          <button class="btn icon small" data-slot="button" data-variant="icon" id="btn-copy-c" title="复制生成的 C"><svg class="icon sm"><use href="#i-copy"></use></svg></button>
-          <button class="btn icon small" data-slot="button" data-variant="icon" id="btn-clear" title="清空输出"><svg class="icon sm"><use href="#i-x"></use></svg></button>
-          <button class="btn icon small" data-slot="button" data-variant="icon" id="btn-collapse" title="收起面板"><svg class="icon sm"><use href="#i-chevron-right"></use></svg></button>
+          <button class="btn icon small" data-slot="button" data-variant="icon" id="btn-copy-c" data-tip="复制生成的 C"><svg class="icon sm"><use href="#i-copy"></use></svg></button>
+          <button class="btn icon small" data-slot="button" data-variant="icon" id="btn-clear" data-tip="清空输出"><svg class="icon sm"><use href="#i-x"></use></svg></button>
+          <button class="btn icon small" data-slot="button" data-variant="icon" id="btn-collapse" data-tip="收起面板"><svg class="icon sm"><use href="#i-chevron-right"></use></svg></button>
         </span>
       </div>
       <div class="panel-body" data-slot="scroll-area">
@@ -170,20 +170,19 @@
     <span class="st-spacer"></span>
     <span class="st-item" id="st-lines">0 行</span>
     <span class="st-item" id="st-time"></span>
-    <span class="st-item clickable" id="st-zoom" title="字号（Ctrl+滚轮 / Ctrl+- / Ctrl+=）">100%</span>
-    <span class="st-hint">Ctrl+K 命令 · Ctrl+Enter 运行</span>
+    <span class="st-item clickable" id="st-zoom" data-tip="字号 · Ctrl+滚轮">100%</span>
   </footer>
 </div>
 
-<button class="btn ghost zen-exit" id="btn-zen-exit" data-slot="button" data-variant="ghost" title="退出专注模式 (F11)"><svg class="icon sm"><use href="#i-minimize"></use></svg></button>
+<button class="btn ghost zen-exit" id="btn-zen-exit" data-slot="button" data-variant="ghost" data-tip="退出专注模式 · F11"><svg class="icon sm"><use href="#i-minimize"></use></svg></button>
 
+<div class="tip" id="tip" data-slot="tooltip" hidden></div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
 <div class="cmd-overlay" id="cmd-overlay" hidden>
   <div class="cmd-box" data-slot="command">
     <div class="cmd-search"><span class="cmd-ico"><svg class="icon lg"><use href="#i-command"></use></svg></span><input id="cmd-input" data-slot="command-input" type="text" placeholder="输入命令或快捷键…" autocomplete="off" spellcheck="false"><kbd>Esc</kbd></div>
     <div class="cmd-list" data-slot="command-list" id="cmd-list"></div>
-    <div class="cmd-foot">↑↓ 选择 · Enter 执行 · Esc 关闭</div>
   </div>
 </div>
 
